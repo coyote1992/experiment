@@ -32,7 +32,8 @@ Each model session opens only for your turn, so you pay only for the seconds you
 | Variable | Where to get it |
 | --- | --- |
 | `GEMINI_API_KEY` | <https://aistudio.google.com/apikey>. Turn on billing for the Google Cloud project behind the key. |
-| `QWEN_API_KEY` | Alibaba Cloud Model Studio, **international (Singapore)** region, under API keys. |
+| `QWEN_API_KEY` | Alibaba Cloud Model Studio (modelstudio.console.alibabacloud.com), **Singapore** region, under API Key. |
+| `QWEN_REALTIME_URL` | `wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime` for an Alibaba Cloud Model Studio key (already set on the Vercel project). Delete it to use a QwenCloud key (home.qwencloud.com) instead. |
 | `PALABRA_API_KEY` | <https://platform.palabra.ai>, under API keys. |
 | `ACCESS_CODE` | Optional. When set, visitors need this code. The invite link and QR code carry it automatically. |
 

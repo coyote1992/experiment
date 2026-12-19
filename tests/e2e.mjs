@@ -1,11 +1,11 @@
 // End-to-end test: two "phones" (Chromium contexts) join one room, link up over WebRTC
-// (PeerJS cloud signalling), and talk through every provider adapter against local mocks.
+// (PeerJS cloud signalling), and talk through Gemini (a local mock) with each translation delay.
 //   node tests/e2e.mjs [screenshotDir]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
-import { startGemini, startQwen, startPalabra, log } from './mock-providers.mjs';
+import { startGemini, log } from './mock-providers.mjs';
 
 // Playwright is pre-installed globally in the dev container; require() resolves it.
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -57,18 +57,10 @@ const env = {
   GEMINI_API_KEY: 'mock',
   GEMINI_API_BASE: 'http://127.0.0.1:7101',
   GEMINI_WS_BASE: 'ws://127.0.0.1:7101',
-  QWEN_API_KEY: 'mock',
-  QWEN_REALTIME_URL: 'ws://127.0.0.1:7102/api-ws/v1/realtime',
-  QWEN_TOKEN_URL: 'http://127.0.0.1:7102/api/v1/tokens',
-  PALABRA_API_KEY: 'mock',
-  PALABRA_API_URL: 'http://127.0.0.1:7103',
-  PALABRA_STREAM_BASE: 'ws://127.0.0.1:7103',
 };
 Object.assign(process.env, env);
 
 await startGemini(7101);
-const qwenDirect = await startQwen(7102);
-await startPalabra(7103);
 
 const vite = await createServer({ server: { port: PORT, host: '127.0.0.1' }, logLevel: 'error' });
 await vite.listen();
@@ -106,7 +98,7 @@ async function pickLang(p, native, group = 0) {
 
 const state = (p) => p.evaluate(() => {
   const s = window.tolmacs.state;
-  return { phase: s.phase, link: s.link, partnerOnline: s.partnerOnline, provider: s.provider, mic: s.mic, micError: s.micError, turns: s.turns, partner: s.partner, toast: s.toast, config: s.config, practice: s.practice, voices: s.settings.speakerVoices };
+  return { phase: s.phase, link: s.link, partnerOnline: s.partnerOnline, provider: s.provider, delay: s.delay, mic: s.mic, micError: s.micError, turns: s.turns, partner: s.partner, toast: s.toast, config: s.config, practice: s.practice, voices: s.settings.speakerVoices };
 });
 async function waitFor(p, fn, timeout = 20000, label = 'condition') {
   const start = Date.now();
@@ -126,7 +118,8 @@ try {
   check('A gets a room URL and the access code is removed from it', /\/r\/[a-z0-9]{6}$/.test(roomUrl), roomUrl);
   await waitFor(A, (s) => s.config?.access.ok, 5000, 'config');
   const sA0 = await state(A);
-  check('Server reports all three providers configured', sA0.config.providers.gemini && sA0.config.providers.qwen && sA0.config.providers.palabra);
+  check('Server reports Gemini configured, and no other model', sA0.config.providers.gemini && Object.keys(sA0.config.providers).join() === 'gemini', JSON.stringify(sA0.config.providers));
+  check('The translation delay starts at 2 s', sA0.delay === 2000, `delay=${sA0.delay}`);
   await pickLang(A, 'Magyar');
   await A.fill('#name', 'Gergely');
   const startHu = await A.locator('button.btn-xl').innerText();
@@ -178,71 +171,73 @@ try {
   });
   const readPlayback = (p) => p.evaluate(() => (window.__pb.audioAt !== null && window.__pb.playAt !== null ? Math.round(window.__pb.playAt - window.__pb.audioAt) : null));
 
-  async function runProvider(id, expectText, opts = {}) {
-    await A.evaluate((id) => window.tolmacs.setProvider(id), id);
-    await waitFor(B, (s) => s.provider === id, 5000, `B synced provider ${id}`);
+  // A speaks; B (the listener) gets the translation. `delay`: set first on A, it must reach B too.
+  async function runTurn(expectText, opts = {}) {
+    if (opts.delay !== undefined) {
+      await A.evaluate((ms) => window.tolmacs.setDelay(ms), opts.delay);
+      await waitFor(B, (s) => s.delay === opts.delay, 5000, `B synced delay ${opts.delay}`);
+    }
     const before = (await state(B)).turns.length;
     await watchPlayback(B);
     await speakTurn(A, opts.ms ?? 3200);
     const stoppedAt = Date.now();
-    const sB = await waitFor(B, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, `${id} turn done on B`);
+    const sB = await waitFor(B, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, 'turn done on B');
     const turnB = sB.turns[sB.turns.length - 1];
     const sA = await waitFor(A, (s) => s.mic === 'idle', 15000, 'A idle');
     const finishMs = Date.now() - stoppedAt;
     const turnA = sA.turns[sA.turns.length - 1];
-    if (opts.maxFinishMs) check(`${id}: turn closes soon after the speaker stops (${finishMs} ms)`, finishMs < opts.maxFinishMs, `limit ${opts.maxFinishMs} ms`);
-    const ok = turnB.status === 'done' && turnB.translation.includes(expectText) && (opts.textOnly ? turnB.phoneVoice : turnB.hasAudio);
+    const name = opts.name ?? turnB.provider;
+    if (opts.maxFinishMs) check(`${name}: turn closes soon after the speaker stops (${finishMs} ms)`, finishMs < opts.maxFinishMs, `limit ${opts.maxFinishMs} ms`);
     check(
-      `${id}: A speaks → B receives translation ${opts.textOnly ? '(text + phone voice)' : '+ audio'}`,
-      ok,
-      `B: "${turnB.translation}" / src "${turnB.source}" audio=${turnB.hasAudio} phoneVoice=${turnB.phoneVoice} label=${turnB.label} metrics=${JSON.stringify(turnA.metrics)} err=${turnB.error ?? turnA.error ?? ''}`,
+      `${name}: A speaks → B receives the translation + audio`,
+      turnB.status === 'done' && turnB.translation.includes(expectText) && turnB.hasAudio,
+      `B: "${turnB.translation}" / src "${turnB.source}" audio=${turnB.hasAudio} metrics=${JSON.stringify(turnA.metrics)} err=${turnB.error ?? turnA.error ?? ''}`,
     );
     return { turnA, turnB, playDelay: await readPlayback(B) };
   }
 
-  // ── Connection test mode (no AI): audio relay only
-  await runProvider('echo', 'test audio', { ms: 2000 });
+  // ── Connection test mode (no AI): audio relay only; a chip at the top turns it off again
+  {
+    await A.evaluate(() => window.tolmacs.setTestMode(true));
+    await waitFor(B, (s) => s.provider === 'echo', 5000, 'B synced test mode');
+    await runTurn('test audio', { ms: 2000, name: 'test mode' });
+    await A.locator('.test-chip').click();
+    await waitFor(B, (s) => s.provider === 'gemini', 5000, 'B leaves test mode');
+    check('The Test chip at the top turns test mode off on both phones', (await state(A)).provider === 'gemini' && (await A.locator('.test-chip').count()) === 0);
+  }
 
   // ── Gemini (mock) — HU speaker → EN listener. The mock streams silent filler until the session
   // closes, like the real model, so the turn must end on content, not on the 12 s safety limit.
-  const gem = await runProvider('gemini', 'hello', { maxFinishMs: 4500 });
+  const gem = await runTurn('hello', { maxFinishMs: 4500, name: 'gemini' });
   check('gemini: the last words arrive (the model hears a pause before the session ends)', gem.turnB.translation.endsWith('world.'), gem.turnB.translation);
   check('gemini: silent filler is not forwarded (1.5 s of speech in a ~6 s session)', gem.turnA.metrics?.audioSec < 2, `audioSec=${gem.turnA.metrics?.audioSec}`);
-  check('gemini: the listener gathers ~1.5 s of its bursts before playing (smooth)', gem.playDelay >= 1200 && gem.playDelay <= 2200, `first sound played ${gem.playDelay} ms after it arrived`);
+  check('Delay 2 s (default): the listener holds the translation up to 2 s before playing', gem.playDelay >= 1700 && gem.playDelay <= 2500, `first sound played ${gem.playDelay} ms after it arrived`);
   await B.screenshot({ path: path.join(OUT, '3-listener-gemini.png') });
   await A.screenshot({ path: path.join(OUT, '4-speaker-gemini.png') });
 
-  // ── Palabra (mock): hu→en is not Delta2 → standard
-  const pal = await runProvider('palabra', 'Hi, how are you?');
-  check('Palabra picks the standard model for Hungarian', pal.turnB.label === 'Palabra · Standard', pal.turnB.label);
-  check('Palabra plays live on the listener phone (no smoothing)', pal.playDelay !== null && pal.playDelay < 500, `first sound played ${pal.playDelay} ms after it arrived`);
-
-  // ── Qwen direct (temp key) HU→EN with audio
-  await runProvider('qwen', 'Good day.');
-
-  // ── Qwen, other direction EN→HU: text-only target, phone voice on A
+  // ── The delay switch at the top: B picks Live, A follows and is told
   {
-    await B.evaluate(() => window.tolmacs.setProvider('qwen'));
-    await waitFor(A, (s) => s.provider === 'qwen', 5000, 'A synced qwen');
-    const before = (await state(A)).turns.length;
-    await speakTurn(B, 3200);
-    const sA = await waitFor(A, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, 'qwen en→hu done on A');
-    const t = sA.turns[sA.turns.length - 1];
-    check('qwen EN→HU (text-only target) → A gets text read by the phone voice', t.translation.includes('Jó napot') && t.phoneVoice === true, `A: "${t.translation}" phoneVoice=${t.phoneVoice} label=${t.label}`);
+    const seg = B.locator('.top .delay-seg');
+    const labels = await seg.locator('button').allInnerTexts();
+    check('The top bar has the delay switch (Live · 2 s · 4 s) and no model switch', labels.join('|') === 'Live|2 s|4 s' && (await B.locator('[aria-label="Translation model"]').count()) === 0, labels.join(' | '));
+    const labelsHu = await A.locator('.top .delay-seg button').allInnerTexts();
+    check('The delay switch speaks Hungarian on the Hungarian phone (Élő · 2 mp · 4 mp)', labelsHu.join('|') === 'Élő|2 mp|4 mp', labelsHu.join(' | '));
+    await seg.locator('button', { hasText: 'Live' }).click();
+    const sA = await waitFor(A, (s) => s.delay === 0, 5000, 'A follows Live');
+    check("Changing the delay on one phone changes it on the other, with a note", /Anna.*Élő/.test(sA.toast?.text ?? ''), sA.toast?.text);
+    const live = await runTurn('hello', { name: 'gemini live' });
+    check('Delay Live: the listener plays the translation as soon as it arrives', live.playDelay !== null && live.playDelay < 500, `first sound played ${live.playDelay} ms after it arrived`);
+    await A.locator('.top .delay-seg button', { hasText: '4 mp' }).click();
+    await waitFor(B, (s) => s.delay === 4000, 5000, 'B follows 4 s');
+    const slow = await runTurn('hello', { ms: 6500, name: 'gemini 4 s' });
+    check('Delay 4 s: the listener holds the translation up to 4 s before playing', slow.playDelay >= 3600 && slow.playDelay <= 4600, `first sound played ${slow.playDelay} ms after it arrived`);
+    await B.screenshot({ path: path.join(OUT, '3b-listener-delay-4s.png') });
+    await A.evaluate(() => window.tolmacs.setDelay(2000));
+    await waitFor(B, (s) => s.delay === 2000, 5000, 'B back to 2 s');
   }
-
-  // ── Qwen via the /api/qwen WebSocket proxy (direct handshake rejected)
-  await new Promise((r) => qwenDirect.close(r));
-  for (const c of [...(qwenDirect.connections ?? [])]) c.destroy?.();
-  await startQwen(7102, { rejectDirect: true });
-  await A.evaluate(() => localStorage.removeItem('tolmacs.qwenDirect'));
-  await runProvider('qwen', 'Good day.');
-  check('Qwen fell back to the server proxy', log.some((l) => l.includes('qwen ws') && l.includes('via=proxy')));
 
   // ── Push-to-talk: hold the mic while talking, let go to finish
   {
-    await A.evaluate(() => window.tolmacs.setProvider('gemini'));
-    await waitFor(B, (s) => s.provider === 'gemini', 5000, 'B synced');
     const before = (await state(B)).turns.length;
     const box = await A.locator('button.mic').boundingBox();
     await A.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -270,27 +265,17 @@ try {
   const micTr = await B.locator('.mic-label').innerText();
   check('Turkish speaker gets a Turkish interface', micTr.includes('Konuşmak için dokun'), micTr);
   const logStart = log.length;
-  await runProvider('gemini', 'hello');
-  await runProvider('qwen', 'Good day.');
-  await runProvider('palabra', 'Hi, how are you?');
+  await runTurn('hello', { name: 'EN→TR' });
   {
     // Turkish → English from B
-    await B.evaluate(() => window.tolmacs.setProvider('palabra'));
-    await waitFor(A, (s) => s.provider === 'palabra', 5000, 'A synced palabra');
     const before = (await state(A)).turns.length;
     await speakTurn(B, 3200);
-    const sA = await waitFor(A, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, 'palabra tr→en done on A');
-    check('TR→EN: A receives the translation with audio', sA.turns[sA.turns.length - 1].hasAudio === true, sA.turns[sA.turns.length - 1].label);
+    const sA = await waitFor(A, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, 'tr→en done on A');
+    check('TR→EN: A receives the translation with audio', sA.turns[sA.turns.length - 1].hasAudio === true, sA.turns[sA.turns.length - 1].translation);
   }
   const trLog = log.slice(logStart).join('\n');
-  check('EN→TR: Gemini is asked for Turkish', /gemini token .*target=tr/.test(trLog));
-  check('EN→TR: Qwen answers in Turkish speech (no phone-voice fallback)', /qwen session.update lang=tr modalities=text,audio/.test(trLog));
-  check('EN→TR: Palabra uses its standard model (Delta2 has no Turkish)', /palabra set_task src=en tgt=tr model=standard/.test(trLog));
-  check('TR→EN: Palabra source tr → target en-us', /palabra set_task src=tr tgt=en-us model=standard/.test(trLog));
-  check('Voices: the English speaker sounds male in Turkish on Gemini (Charon)', /gemini token .*target=tr voice=Charon/.test(trLog));
-  check('Voices: the English speaker sounds male in Turkish on Qwen (Harvey)', /qwen session.update lang=tr .*clone=false voice=Harvey/.test(trLog));
-  check('Voices: the English speaker sounds male in Turkish on Palabra (default_low)', /palabra set_task src=en tgt=tr .*voice=default_low/.test(trLog));
-  check('Voices: the Turkish speaker sounds female in English on Palabra (default_high)', /palabra set_task src=tr tgt=en-us .*voice=default_high/.test(trLog));
+  check('EN→TR: Gemini is asked for Turkish, the English speaker sounds male (Charon)', /gemini token .*target=tr voice=Charon/.test(trLog));
+  check('TR→EN: Gemini is asked for English, the Turkish speaker sounds female (Kore)', /gemini token .*target=en voice=Kore/.test(trLog));
   {
     // A voice change on one phone reaches the other
     await A.evaluate(() => window.tolmacs.setVoice('tr', 'male'));
@@ -308,6 +293,7 @@ try {
   await A.screenshot({ path: path.join(OUT, '7-settings.png') });
   const settingsText = await A.locator('.sheet').innerText();
   check('Settings no longer offer hands-free or auto-stop', !/Hands-free|Stop automatically/i.test(settingsText));
+  check('Settings: only Gemini, with the translation delay explained', /Gemini/.test(settingsText) && !/Qwen|Palabra/.test(settingsText) && /Translation delay/.test(settingsText), settingsText.match(/Translation delay[^\n]*/)?.[0]);
   await A.keyboard.press('Escape');
 
   // ── Hungarian ↔ Italian: B switches language from the conversation screen (language button)
@@ -325,10 +311,7 @@ try {
     const pill = (await A.locator('.who-pill').innerText()).replace(/\n/g, ' ');
     check("The partner's language is shown in the reader's language (Olasz)", /Anna.*Olasz/.test(pill), pill);
     const huStart = log.length;
-    await runProvider('gemini', 'hello');
-    await runProvider('palabra', 'Hi, how are you?');
-    await B.evaluate(() => window.tolmacs.setProvider('gemini'));
-    await waitFor(A, (s) => s.provider === 'gemini', 5000, 'A synced gemini');
+    await runTurn('hello', { name: 'HU→IT' });
     const before = (await state(A)).turns.length;
     await speakTurn(B, 3200);
     const sA = await waitFor(A, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, 'it→hu done on A');
@@ -337,41 +320,25 @@ try {
     const huLog = log.slice(huStart).join('\n');
     check('HU→IT: Gemini is asked for Italian, the Hungarian speaker sounds male (Charon)', /gemini token .*target=it voice=Charon/.test(huLog));
     check('IT→HU: Gemini is asked for Hungarian, the Italian speaker sounds like themselves', /gemini token .*target=hu voice=mirror/.test(huLog));
-    check('HU→IT: Palabra uses its standard model (Delta2 has no Hungarian)', /palabra set_task src=hu tgt=it model=standard/.test(huLog));
     await sleep(600);
     await B.screenshot({ path: path.join(OUT, '5b-italian-listener.png') });
     await A.screenshot({ path: path.join(OUT, '5c-hungarian-speaker.png') });
-
-    // English → Italian: both are Delta2 languages
-    await A.evaluate(() => window.tolmacs.updateSettings({ lang: 'en' }));
-    await waitFor(B, (s) => s.partner?.lang === 'en', 5000, 'B sees A speaks English');
-    const enStart = log.length;
-    await runProvider('palabra', 'Hi, how are you?');
-    check('EN→IT: Palabra uses its newest model (Delta2)', /palabra set_task src=en tgt=it model=delta2/.test(log.slice(enStart).join('\n')));
     await B.evaluate(() => window.tolmacs.updateSettings({ lang: 'tr' }));
     await waitFor(A, (s) => s.partner?.lang === 'tr', 5000, 'B back to Turkish');
   }
 
-  // ── A model with no API key is hidden, and a remembered choice of it falls back to one that works
+  // ── A phone that remembers Qwen or Palabra from before now uses Gemini
   {
     const ctx = await browser.newContext(phone);
-    await ctx.addInitScript(() => localStorage.setItem('tolmacs.provider', JSON.stringify({ id: 'qwen', ts: Date.now() })));
-    await ctx.route('**/api/config', async (route) => {
-      const res = await route.fetch();
-      const cfg = await res.json();
-      cfg.providers.qwen = false;
-      await route.fulfill({ response: res, json: cfg });
-    });
+    await ctx.addInitScript(() => localStorage.setItem('tolmacs.provider', JSON.stringify({ id: 'palabra', ts: Date.now() })));
     const D = await ctx.newPage();
     await D.goto(`http://127.0.0.1:${PORT}/?code=letmein`);
     await D.waitForSelector('button.btn-xl');
     await D.click('button.btn-xl');
-    await D.waitForSelector('[aria-label="Translation model"]');
-    const models = await D.locator('[aria-label="Translation model"] button').allInnerTexts();
+    await D.waitForSelector('.top .delay-seg');
     const provider = await D.evaluate(() => window.tolmacs.state.provider);
-    check('Model without a key is hidden from the switch', models.length === 2 && !models.some((m) => /qwen/i.test(m)), models.join(' | '));
-    check('A remembered keyless model falls back to a working one', provider === 'gemini', provider);
-    await D.screenshot({ path: path.join(OUT, '9-two-models.png') });
+    check('A remembered Palabra choice becomes Gemini', provider === 'gemini', provider);
+    await D.screenshot({ path: path.join(OUT, '9-alone-delay-switch.png') });
     await ctx.close();
   }
 
@@ -468,7 +435,7 @@ try {
       return { ...r, audioWhileTalking, playedWhileTalking, playedAfter };
     }
 
-    await S.evaluate(() => window.tolmacs.setProvider('gemini'));
+    check('One phone: no delay switch (the translation plays when the speaker taps Done)', (await S.locator('.delay-seg').count()) === 0);
     const logStart = log.length;
     const r1 = await soloTurn(3200);
     check('One phone: English → Turkish, translated and written in the chat', r1.turn.status === 'done' && r1.turn.side === 'me' && r1.turn.srcLang === 'en' && r1.turn.tgtLang === 'tr' && Boolean(r1.turn.translation) && r1.turn.hasAudio, `"${r1.turn.translation}" src "${r1.turn.source}"`);
@@ -481,11 +448,6 @@ try {
     check('One phone: Turkish → English, then back to the English side', r2.turn.status === 'done' && r2.turn.side === 'other' && r2.turn.srcLang === 'tr' && r2.turn.tgtLang === 'en' && r2.turn.hasAudio && r2.side === 'me', `"${r2.turn.translation}" side=${r2.side}`);
     const sLog = log.slice(logStart).join('\n');
     check('One phone: the English speaker sounds male in Turkish (Charon), the Turkish speaker female in English (Kore)', /gemini token .*target=tr voice=Charon/.test(sLog) && /gemini token .*target=en voice=Kore/.test(sLog));
-
-    await S.evaluate(() => window.tolmacs.setProvider('palabra'));
-    const pStart = log.length;
-    const r3 = await soloTurn(3200);
-    check('One phone with Palabra: English → Turkish in a male voice', r3.turn.status === 'done' && r3.turn.hasAudio && /palabra set_task src=en tgt=tr .*voice=default_low/.test(log.slice(pStart).join('\n')), `"${r3.turn.translation}" label=${r3.turn.label}`);
 
     await S.locator('.who-btn.me').click();
     check('One phone: the toggle can be set by hand', (await solo()).side === 'me');
@@ -508,7 +470,6 @@ try {
     await S.screenshot({ path: path.join(OUT, '15-one-phone-languages.png') });
     await S.keyboard.press('Escape');
     await S.locator('.who-btn.me').click();
-    await S.evaluate(() => window.tolmacs.setProvider('gemini'));
     const huHint = (await solo()).label;
     check('One phone: the Hungarian side gets its hint in Hungarian', /beszélj magyar nyelven/.test(huHint), huHint);
     const gStart = log.length;

@@ -1,4 +1,4 @@
-import type { Language, PairSupport, VoiceChoice } from '../languages';
+import type { Language, VoiceChoice } from '../languages';
 import type { ApiClient } from '../api';
 
 export interface TranscriptSnapshot {
@@ -11,8 +11,6 @@ export interface SessionEvents {
   onTranscript(t: TranscriptSnapshot): void;
   /** Translated speech, 16-bit mono PCM. */
   onAudio(pcm: Int16Array, rate: number): void;
-  /** A finished translated sentence that must be spoken by the listener's phone (text-only targets). */
-  onSpeakText(text: string): void;
   onError(message: string): void;
   onInfo?(message: string): void;
 }
@@ -20,7 +18,6 @@ export interface SessionEvents {
 export interface SessionOptions {
   source: Language;
   target: Language;
-  support: PairSupport;
   /** Voice of the translated speech (follows the speaker: their language's voice setting). */
   voice: VoiceChoice;
   api: ApiClient;

@@ -600,15 +600,32 @@ p {
   background: var(--them);
   color: var(--them-ink);
 }
-.model-seg {
+.top-controls {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
-.model-seg button {
-  padding: 0 9px;
+.delay-seg button {
+  padding: 0 11px;
+  font-variant-numeric: tabular-nums;
 }
-.model-seg button.on {
+.delay-seg button.on {
   background: var(--raised);
   color: var(--text);
+}
+.test-chip {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 0 12px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 184, 107, 0.45);
+  background: rgba(255, 184, 107, 0.12);
+  color: var(--me-soft);
+  font-size: 13px;
+  font-weight: 600;
 }
 .pair-btn {
   min-height: 44px;

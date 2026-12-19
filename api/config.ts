@@ -1,4 +1,4 @@
-// GET /api/config — tells the app which translation providers are configured on the server.
+// GET /api/config — tells the app whether the translator (Gemini) is configured on the server.
 // Never returns secrets; only booleans and public model names.
 
 function accessOk(request: Request): boolean {
@@ -24,18 +24,10 @@ export function GET(request: Request): Response {
   const ok = accessOk(request);
   const body = {
     access: { required: Boolean(process.env.ACCESS_CODE), ok },
-    providers: {
-      gemini: Boolean(process.env.GEMINI_API_KEY),
-      qwen: Boolean(process.env.QWEN_API_KEY),
-      palabra: Boolean(process.env.PALABRA_API_KEY || (process.env.PALABRA_CLIENT_ID && process.env.PALABRA_CLIENT_SECRET)),
-    },
+    providers: { gemini: Boolean(process.env.GEMINI_API_KEY) },
     // The AI practice partner writes and speaks its lines with Gemini.
     practice: Boolean(process.env.GEMINI_API_KEY),
-    models: {
-      gemini: process.env.GEMINI_MODEL || 'gemini-4-live-translate',
-      qwen: process.env.QWEN_MODEL || 'qwen3.8-livetranslate-flash-realtime',
-      palabra: 'delta2 / standard',
-    },
+    models: { gemini: process.env.GEMINI_MODEL || 'gemini-4-live-translate' },
     // Extra ICE servers only when access is granted (they may contain TURN credentials).
     iceServers: ok ? parseIce() : null,
     peer: {

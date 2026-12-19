@@ -1,7 +1,7 @@
 import { ApiClient, ApiError, type ServerConfig } from './api';
 import { MicCapture } from './audio/capture';
-import { PcmPlayer, phoneVoice, SmoothFeed } from './audio/player';
-import { defaultPartnerLanguage, getLanguage, guessLanguage, pairSupport, PROVIDERS, voiceFor, type Language, type PalabraModelPref, type ProviderId, type VoiceChoice } from './languages';
+import { PcmPlayer, SmoothFeed } from './audio/player';
+import { DEFAULT_DELAY, defaultPartnerLanguage, DELAYS, getLanguage, guessLanguage, pairSupport, voiceFor, type Delay, type Language, type ProviderId, type VoiceChoice } from './languages';
 import { langName, t, uiFor, type Ui } from './i18n';
 import type { PeerMessage, TurnMetrics, Voices } from './protocol';
 import { CAPTURE_RATE, FRAME_MS, FRAME_SAMPLES } from './audio/capture';
@@ -12,8 +12,6 @@ import { base64ToInt16, loadJSON, saveJSON, sleep, uid } from './util';
 
 /** Push-to-talk: how long the mic keeps listening after the button is let go. */
 const RELEASE_TAIL_MS = 350;
-/** Gemini on two phones: gather this much translated sound before playing, so its bursts join up. */
-const SMOOTH_MS = 1500;
 
 export type MicPhase = 'idle' | 'connecting' | 'live' | 'finishing';
 
@@ -31,7 +29,6 @@ export interface Turn {
   error?: string;
   startedAt: number;
   metrics?: TurnMetrics;
-  phoneVoice?: boolean;
   hasAudio?: boolean;
   /** Part of a conversation with the AI practice partner. */
   practice?: boolean;
@@ -69,7 +66,6 @@ export interface Settings {
    */
   speakerVoices: Voices;
   speakerVoicesTs: number;
-  palabraModel: PalabraModelPref;
   monitor: boolean;
 }
 
@@ -85,8 +81,12 @@ export interface State {
   config: ServerConfig | null;
   configError: string | null;
   settings: Settings;
+  /** Gemini, or the connection test; shared by both phones (newest change wins). */
   provider: ProviderId;
   providerTs: number;
+  /** How long the listener's phone holds the translation before playing it; shared by both phones. */
+  delay: Delay;
+  delayTs: number;
   link: LinkStatus;
   rtt: number | null;
   partner: Partner | null;
@@ -124,6 +124,7 @@ interface ActiveTurn {
 
 const SETTINGS_KEY = 'tolmacs.settings';
 const PROVIDER_KEY = 'tolmacs.provider';
+const DELAY_KEY = 'tolmacs.delay';
 const DEVICE_KEY = 'tolmacs.device';
 const AUDIO_SLICE = 4800; // 200 ms at 24 kHz per data-channel message
 
@@ -136,7 +137,6 @@ function defaultSettings(): Settings {
     practiceLang: defaultPartnerLanguage(lang),
     speakerVoices: {},
     speakerVoicesTs: 0,
-    palabraModel: 'auto',
     monitor: false,
   };
 }
@@ -169,20 +169,24 @@ export class Conversation {
   private practiceRun = 0;
   private practiceHistory: { who: 'npc' | 'user'; text: string }[] = [];
   private practiceSession: TranslationSession | null = null;
-  /** Per turn: Gemini's translated sound, gathered so it plays smoothly (see SmoothFeed). */
+  /** Per turn: Gemini's translated sound, held for the chosen delay so it plays smoothly (see SmoothFeed). */
   private smooth = new Map<string, SmoothFeed>();
   readonly deviceId = deviceId();
 
   constructor(room: string) {
-    const savedProvider = loadJSON<{ id: ProviderId; ts: number }>(PROVIDER_KEY, { id: 'gemini', ts: 0 });
+    const savedProvider = loadJSON<{ id: string; ts: number }>(PROVIDER_KEY, { id: 'gemini', ts: 0 });
+    const savedDelay = loadJSON<{ ms: number; ts: number }>(DELAY_KEY, { ms: DEFAULT_DELAY, ts: 0 });
     this.store = new Store<State>({
       phase: 'lobby',
       room,
       config: null,
       configError: null,
       settings: { ...defaultSettings(), ...loadJSON<Partial<Settings>>(SETTINGS_KEY, {}) },
-      provider: savedProvider.id,
+      // Earlier versions also offered Qwen and Palabra: anything but the connection test is Gemini now.
+      provider: savedProvider.id === 'echo' ? 'echo' : 'gemini',
       providerTs: savedProvider.ts,
+      delay: isDelay(savedDelay.ms) ? savedDelay.ms : DEFAULT_DELAY,
+      delayTs: savedDelay.ts,
       link: 'starting',
       rtt: null,
       partner: null,
@@ -205,21 +209,16 @@ export class Conversation {
 
   // ───────────────────────────── setup ─────────────────────────────
 
-  /** A model can be used if the server has its key (before the config loads, assume yes). */
+  /** Gemini can be used if the server has its key (before the config loads, assume yes); the test always. */
   isUsable(id: ProviderId): boolean {
     const cfg = this.state.config;
-    return id === 'echo' || !cfg || Boolean(cfg.providers[id]);
+    return id === 'echo' || !cfg || Boolean(cfg.providers.gemini);
   }
 
   async loadConfig(): Promise<void> {
     try {
       const config = await this.api.config();
       this.store.set({ config, configError: null });
-      // A remembered choice whose key has since gone (or never came) falls back to one that works.
-      if (!this.isUsable(this.state.provider)) {
-        const fallback = PROVIDERS.find((p) => config.providers[p.id as 'gemini' | 'qwen' | 'palabra']);
-        if (fallback) this.store.set({ provider: fallback.id });
-      }
     } catch (err) {
       this.store.set({ configError: (err as Error).message });
     }
@@ -235,7 +234,6 @@ export class Conversation {
   async join(): Promise<void> {
     await this.player.unlock();
     await this.practicePlayer.unlock();
-    phoneVoice.unlock();
     try {
       await this.mic.start();
       this.store.set({ micError: null });
@@ -285,7 +283,6 @@ export class Conversation {
     if (this.state.phase !== 'live') return;
     this.dropSmooth();
     this.player.stop();
-    phoneVoice.cancel();
     if (mode === 'one') {
       if (this.state.practice) this.stopPractice();
       this.room?.destroy();
@@ -364,11 +361,31 @@ export class Conversation {
     if (!this.active) this.store.set((s) => ({ soloSide: s.soloSide === 'me' ? 'other' : 'me' }));
   }
 
-  setProvider(id: ProviderId): void {
+  /** Test mode: your voice goes through untranslated (no AI, no credits). Shared with the partner. */
+  setTestMode(on: boolean): void {
+    const id: ProviderId = on ? 'echo' : 'gemini';
     const ts = Date.now();
     this.store.set({ provider: id, providerTs: ts });
     saveJSON(PROVIDER_KEY, { id, ts });
     this.room?.send({ t: 'provider', id, ts });
+  }
+
+  /** Live, 2 s or 4 s: how long the listener's phone holds the translation first. Shared with the partner. */
+  setDelay(ms: Delay): void {
+    if (!isDelay(ms)) return;
+    const ts = Date.now();
+    this.applyDelay(ms, ts);
+    this.room?.send({ t: 'delay', ms, ts });
+  }
+
+  private applyDelay(ms: Delay, ts: number): void {
+    this.store.set({ delay: ms, delayTs: ts });
+    saveJSON(DELAY_KEY, { ms, ts });
+    // A turn that is playing right now follows the new setting too.
+    for (const f of this.smooth.values()) {
+      f.ms = ms;
+      if (ms === 0) f.flush();
+    }
   }
 
   /** How someone who speaks `lang` sounds after translation (female / male / like them); shared with the partner. */
@@ -442,14 +459,14 @@ export class Conversation {
     const source = solo ? this.sideLanguage(side) : getLanguage(s.settings.lang);
     const target = solo ? this.sideLanguage(side === 'me' ? 'other' : 'me') : this.targetLanguage();
     const provider = s.provider;
-    const support = pairSupport(provider, source, target, s.settings.palabraModel, this.ui);
-    const providerName = PROVIDERS.find((p) => p.id === provider)?.name ?? provider;
+    const support = pairSupport(provider, target, this.ui);
+    const providerName = provider === 'echo' ? this.tr('Connection test (no AI)') : 'Gemini';
     if (!support.ok) {
-      this.toast(support.notes[0] ?? this.tr('This language pair is not supported by this model'), 'error');
+      this.toast(support.notes[0] ?? this.tr('This language pair is not supported'), 'error');
       return;
     }
-    if (provider !== 'echo' && s.config && !s.config.providers[provider as 'gemini' | 'qwen' | 'palabra']) {
-      this.toast(this.tr("{provider} isn't set up yet — its API key is missing on the server (see Settings).", { provider: providerName }), 'error');
+    if (!this.isUsable(provider)) {
+      this.toast(this.tr("Gemini isn't set up yet — its API key is missing on the server (see Settings)."), 'error');
       return;
     }
     if (!this.mic.active) {
@@ -463,7 +480,6 @@ export class Conversation {
     if (solo) {
       // The other person has heard enough: stop the last translation so the mic hears only the new speaker.
       this.player.stop();
-      phoneVoice.cancel();
     }
     const turn: Turn = {
       id: uid(),
@@ -477,7 +493,6 @@ export class Conversation {
       translation: '',
       status: 'connecting',
       startedAt: Date.now(),
-      phoneVoice: support.ttsFallback,
       practice: practising,
       side: solo ? side : undefined,
     };
@@ -495,7 +510,7 @@ export class Conversation {
     let active: ActiveTurn;
     const session = createSession(
       provider,
-      { source, target, support, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
+      { source, target, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
       {
         onTranscript: (t) => {
           this.patchTurn(turn.id, { source: t.source, translation: t.translation });
@@ -514,13 +529,7 @@ export class Conversation {
             const part = pcm.slice(i, i + AUDIO_SLICE);
             this.room?.send({ t: 'audio', id: turn.id, rate, pcm: part.buffer });
           }
-          play(() => this.playTranslation(turn.id, provider, pcm, rate));
-        },
-        onSpeakText: (text) => {
-          active.firstAudioAt ??= performance.now();
-          active.lastAudioAt = performance.now();
-          this.room?.send({ t: 'tts', id: turn.id, text, lang: target.tts });
-          play(() => phoneVoice.speak(text, target.tts));
+          play(() => this.playTranslation(turn.id, pcm, rate));
         },
         onError: (message) => {
           this.patchTurn(turn.id, { error: message });
@@ -663,7 +672,7 @@ export class Conversation {
 
   private sendHello(): void {
     const s = this.state;
-    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, name: s.settings.name, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs, speakerVoices: s.settings.speakerVoices, speakerVoicesTs: s.settings.speakerVoicesTs });
+    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, name: s.settings.name, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs, delay: s.delay, delayTs: s.delayTs, speakerVoices: s.settings.speakerVoices, speakerVoicesTs: s.settings.speakerVoicesTs });
   }
 
   private onPartnerGone(): void {
@@ -679,10 +688,11 @@ export class Conversation {
       case 'hello': {
         const isNew = !this.state.partner || this.state.partner.deviceId !== m.deviceId;
         this.store.set({ partner: { name: m.name, lang: m.lang, deviceId: m.deviceId }, partnerOnline: true });
-        if (m.providerTs > this.state.providerTs && this.isUsable(m.provider)) {
+        if (m.providerTs > this.state.providerTs && isProvider(m.provider) && this.isUsable(m.provider)) {
           this.store.set({ provider: m.provider, providerTs: m.providerTs });
           saveJSON(PROVIDER_KEY, { id: m.provider, ts: m.providerTs });
         }
+        if (m.delay !== undefined && isDelay(m.delay) && (m.delayTs ?? 0) > this.state.delayTs) this.applyDelay(m.delay, m.delayTs ?? 0);
         if (m.speakerVoices && (m.speakerVoicesTs ?? 0) > this.state.settings.speakerVoicesTs) this.updateSettings({ speakerVoices: m.speakerVoices, speakerVoicesTs: m.speakerVoicesTs });
         if (this.state.practice) this.stopPractice();
         if (isNew) this.toast(this.tr('{name} joined ({lang})', { name: m.name || this.tr('Your partner'), lang: langName(getLanguage(m.lang), this.ui) }));
@@ -695,10 +705,16 @@ export class Conversation {
         this.store.set((s) => ({ partner: s.partner ? { ...s.partner, name: m.name, lang: m.lang } : { name: m.name, lang: m.lang, deviceId: '' } }));
         break;
       case 'provider':
-        if (m.ts > this.state.providerTs && this.isUsable(m.id)) {
+        if (m.ts > this.state.providerTs && isProvider(m.id) && this.isUsable(m.id)) {
           this.store.set({ provider: m.id, providerTs: m.ts });
           saveJSON(PROVIDER_KEY, { id: m.id, ts: m.ts });
-          this.toast(this.tr('Model switched to {name}', { name: PROVIDERS.find((p) => p.id === m.id)?.name ?? this.tr('connection test') }));
+          this.toast(this.tr(m.id === 'echo' ? '{name} turned on test mode' : '{name} turned off test mode', { name: this.state.partner?.name || this.tr('Your partner') }));
+        }
+        break;
+      case 'delay':
+        if (m.ts > this.state.delayTs && isDelay(m.ms)) {
+          this.applyDelay(m.ms, m.ts);
+          this.toast(this.tr('{name} set the translation delay: {value}', { name: this.state.partner?.name || this.tr('Your partner'), value: delayLabel(m.ms, this.ui) }));
         }
         break;
       case 'turn':
@@ -730,15 +746,11 @@ export class Conversation {
       case 'audio': {
         const pcm = new Int16Array(m.pcm);
         const t = this.state.turns.find((x) => x.id === m.id);
-        this.playTranslation(m.id, t?.provider, pcm, m.rate);
+        this.playTranslation(m.id, pcm, m.rate);
         this.remember(m.id, pcm, m.rate);
         if (t && !t.hasAudio) this.patchTurn(m.id, { hasAudio: true });
         break;
       }
-      case 'tts':
-        phoneVoice.speak(m.text, m.lang);
-        this.patchTurn(m.id, { phoneVoice: true });
-        break;
       case 'chime':
         this.playChime();
         this.toast(this.tr('{name} sent a test sound', { name: this.state.partner?.name || this.tr('Your partner') }));
@@ -835,8 +847,8 @@ export class Conversation {
     const source = getLanguage(p.lang);
     const target = getLanguage(s.settings.lang);
     const provider = s.provider;
-    const providerName = PROVIDERS.find((x) => x.id === provider)?.name ?? provider;
-    const support = pairSupport(provider, source, target, s.settings.palabraModel, this.ui);
+    const providerName = provider === 'echo' ? this.tr('Connection test (no AI)') : 'Gemini';
+    const support = pairSupport(provider, target, this.ui);
     const turn: Turn = {
       id: uid(),
       mine: false,
@@ -849,7 +861,6 @@ export class Conversation {
       translation: '',
       status: 'connecting',
       startedAt: Date.now(),
-      phoneVoice: support.ttsFallback,
       practice: true,
     };
     this.addTurn(turn);
@@ -865,14 +876,14 @@ export class Conversation {
     };
     if (!support.ok || !this.isUsable(provider)) {
       this.practicePlayer.enqueue(pcm, CAPTURE_RATE);
-      end({ status: 'error', error: support.notes[0] ?? this.tr("{provider} isn't set up yet — its API key is missing on the server (see Settings).", { provider: providerName }) });
+      end({ status: 'error', error: support.notes[0] ?? this.tr("Gemini isn't set up yet — its API key is missing on the server (see Settings).") });
       return;
     }
 
     const m = { start: performance.now(), first: 0, last: 0, end: 0, samples: 0, rate: 24000 };
     const session = createSession(
       provider,
-      { source, target, support, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
+      { source, target, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
       {
         onTranscript: (t) => {
           if (run === this.practiceRun) this.patchTurn(turn.id, { source: t.source, translation: t.translation });
@@ -888,13 +899,7 @@ export class Conversation {
           m.samples += out.length;
           m.rate = rate;
           this.remember(turn.id, out, rate);
-          this.playTranslation(turn.id, provider, out, rate);
-        },
-        onSpeakText: (text) => {
-          if (run !== this.practiceRun) return;
-          m.first ||= performance.now();
-          m.last = performance.now();
-          phoneVoice.speak(text, target.tts);
+          this.playTranslation(turn.id, out, rate);
         },
         onError: (message) => {
           if (run !== this.practiceRun) return;
@@ -954,17 +959,18 @@ export class Conversation {
   // ───────────────────────────── playback ─────────────────────────────
 
   /**
-   * Translated sound for the listener. Gemini (on two phones) is gathered for SMOOTH_MS first so
-   * its bursts play as fluent speech; Palabra and Qwen already speak in whole phrases and play live.
+   * Translated sound for the listener. On two phones it is held for the chosen delay (Live: not at
+   * all) so Gemini's bursts play as fluent speech. On one phone it already waited for the speaker
+   * to tap Done, so it plays straight away.
    */
-  private playTranslation(turnId: string, provider: ProviderId | undefined, pcm: Int16Array, rate: number): void {
-    if (provider !== 'gemini' || this.solo) {
+  private playTranslation(turnId: string, pcm: Int16Array, rate: number): void {
+    if (this.solo) {
       this.player.enqueue(pcm, rate);
       return;
     }
     let feed = this.smooth.get(turnId);
     if (!feed) {
-      feed = new SmoothFeed(this.player, SMOOTH_MS);
+      feed = new SmoothFeed(this.player, this.state.delay);
       this.smooth.set(turnId, feed);
     }
     feed.push(pcm, rate);
@@ -1031,9 +1037,22 @@ export class Conversation {
   }
 
   private poll(): void {
-    const playing = this.player.playing || this.practicePlayer.playing || phoneVoice.speaking;
+    const playing = this.player.playing || this.practicePlayer.playing;
     if (playing !== this.state.playing) this.store.set({ playing });
   }
+}
+
+function isDelay(ms: unknown): ms is Delay {
+  return DELAYS.includes(ms as Delay);
+}
+
+function isProvider(id: unknown): id is ProviderId {
+  return id === 'gemini' || id === 'echo';
+}
+
+/** "Live", "2 s", "4 s" in the reader's language. */
+export function delayLabel(ms: Delay, ui: Ui): string {
+  return ms === 0 ? t(ui, 'Live') : t(ui, '{n} s', { n: ms / 1000 });
 }
 
 /** Linear resampling to the 16 kHz the translators take. */

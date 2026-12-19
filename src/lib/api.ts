@@ -1,7 +1,7 @@
 export interface ServerConfig {
   access: { required: boolean; ok: boolean };
-  providers: { gemini: boolean; qwen: boolean; palabra: boolean };
-  models: { gemini: string; qwen: string; palabra: string };
+  providers: { gemini: boolean };
+  models: { gemini: string };
   iceServers: RTCIceServer[] | null;
   peer: { host: string | null; port: number | null; path: string | null; key: string | null };
   /** The AI practice partner is available (needs the Gemini key). */
@@ -52,12 +52,5 @@ export class ApiClient {
     const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
     if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, res.status, data.code);
     return data as T;
-  }
-
-  /** ws(s):// URL for a same-origin WebSocket function. */
-  wsUrl(path: string): string {
-    const base = location.origin.replace(/^http/, 'ws');
-    const q = this.accessCode ? `${path.includes('?') ? '&' : '?'}code=${encodeURIComponent(this.accessCode)}` : '';
-    return `${base}${path}${q}`;
   }
 }

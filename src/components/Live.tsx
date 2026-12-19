@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { practiceName, type Conversation, type Scenario, type SoloSide, type Turn } from '../lib/conversation';
+import { delayLabel, practiceName, type Conversation, type Scenario, type SoloSide, type Turn } from '../lib/conversation';
 import { useStore } from '../lib/store';
-import { getLanguage, pairSupport, PROVIDERS, type ProviderId } from '../lib/languages';
+import { DELAYS, getLanguage, pairSupport, type Delay } from '../lib/languages';
 import { formatSeconds } from '../lib/util';
 import { langName, langTitle, linkLabels, t, uiFor, type Ui } from '../lib/i18n';
 import { Bars, Icon, QR, Segmented } from './ui';
@@ -46,7 +46,7 @@ export function Live({ conv }: { conv: Conversation }) {
   const ui = uiFor(s.settings.lang);
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const target = conv.targetLanguage();
-  const support = pairSupport(s.provider, me, target, s.settings.palabraModel, ui);
+  const support = pairSupport(s.provider, target, ui);
   // The AI practice partner stands in for a real one until somebody joins.
   const practice = !s.partnerOnline ? s.practice : null;
   const partnerName = practice ? practiceName(practice.lang, ui) : s.partner?.name || '';
@@ -99,7 +99,7 @@ export function Live({ conv }: { conv: Conversation }) {
             </button>
           ) : null}
         </div>
-        <ModelSwitch conv={conv} ui={ui} />
+        <TopControls conv={conv} ui={ui} delay />
       </header>
 
       <Captions conv={conv} ui={ui} turns={s.turns} perspective="two">
@@ -179,27 +179,38 @@ export function Toast({ conv }: { conv: Conversation }) {
   ) : null;
 }
 
-/** The model switch, small, at the top right. */
-export function ModelSwitch({ conv, ui }: { conv: Conversation; ui: Ui }) {
-  const s = useStore(conv.store);
-  const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
-  return <Segmented size="sm" className="model-seg" ariaLabel={T('Translation model')} value={s.provider} options={providerOptionsFor(conv, s.provider, T)} onChange={(v) => conv.setProvider(v)} />;
-}
+const DELAY_HINTS: Record<Delay, string> = {
+  0: 'Plays the translation the moment it arrives',
+  2000: 'Waits up to 2 s so the translation flows',
+  4000: 'Waits up to 4 s: smoothest',
+};
 
 /**
- * The model switch's options. Models without an API key on the server are left out until one is
- * added (if none has a key, all are shown, flagged, so the switch isn't empty).
+ * Top right: the delay switch (Live · 2 s · 4 s; two phones only, on one phone the translation
+ * plays when the speaker taps Done), and while test mode is on, a chip that turns it off.
  */
-export function providerOptionsFor(conv: Conversation, current: ProviderId, T: (en: string, vars?: Record<string, string>) => string) {
-  const anyUsable = PROVIDERS.some((p) => conv.isUsable(p.id));
-  const options = PROVIDERS.filter((p) => !anyUsable || conv.isUsable(p.id) || p.id === current).map((p) => ({
-    value: p.id as ProviderId,
-    label: p.name,
-    dot: !conv.isUsable(p.id),
-    title: conv.isUsable(p.id) ? p.model : T('{model} — API key not set yet', { model: p.model }),
-  }));
-  if (current === 'echo') options.push({ value: 'echo', label: T('Test'), dot: false, title: T('Connection test (no AI)') });
-  return options;
+export function TopControls({ conv, ui, delay }: { conv: Conversation; ui: Ui; delay: boolean }) {
+  const s = useStore(conv.store);
+  const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
+  return (
+    <div className="top-controls">
+      {s.provider === 'echo' ? (
+        <button type="button" className="test-chip" onClick={() => conv.setTestMode(false)} title={T('Leave test mode')} aria-label={T('Leave test mode')}>
+          {T('Test')} <Icon name="close" size={14} />
+        </button>
+      ) : null}
+      {delay ? (
+        <Segmented
+          size="sm"
+          className="delay-seg"
+          ariaLabel={T('Translation delay')}
+          value={s.delay}
+          options={DELAYS.map((ms) => ({ value: ms, label: delayLabel(ms, ui), title: T(DELAY_HINTS[ms]) }))}
+          onChange={(ms) => conv.setDelay(ms)}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -278,10 +289,9 @@ function Caption({ turn, conv, ui, perspective, now }: { turn: Turn; conv: Conve
       ) : null}
       {turn.error ? <p className="cap-error">{turn.error}</p> : null}
       <footer className="cap-meta">
-        <span>{T(turn.label)}</span>
+        {turn.provider === 'echo' ? <span>{T(turn.label)}</span> : null}
         {turn.metrics?.firstAudioMs !== undefined ? <span title={T('From when you started speaking to the first translated sound')}>{T('first sound {s}', { s: formatSeconds(turn.metrics.firstAudioMs) })}</span> : null}
         {turn.metrics?.tailMs ? <span title={T('From pressing stop to the last translated sound')}>{T('tail {s}', { s: formatSeconds(turn.metrics.tailMs) })}</span> : null}
-        {turn.phoneVoice ? <span title={T("This model gave text only; the phone's voice read it out")}>{T('phone voice')}</span> : null}
         {turn.hasAudio && conv.canReplay(turn.id) && !live ? (
           <button type="button" className="mini-btn" onClick={() => conv.replayTurn(turn.id)} aria-label={T('Replay translation')}>
             <Icon name="replay" size={14} /> {T('replay')}

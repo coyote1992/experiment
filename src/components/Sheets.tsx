@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import type { Conversation } from '../lib/conversation';
+import { delayLabel, type Conversation } from '../lib/conversation';
 import { useStore } from '../lib/store';
-import { getLanguage, PROVIDERS, type VoiceChoice } from '../lib/languages';
+import { DELAYS, getLanguage, type VoiceChoice } from '../lib/languages';
 import { Icon, LangPicker, QR, Segmented, Sheet, Toggle } from './ui';
 import { langName, langTitle, linkLabels, t, type Ui } from '../lib/i18n';
 
@@ -189,41 +189,30 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
             />
           </div>
         ))}
-        <small className="field-note">{T('How each person sounds in the other language, with every model and on both phones. "Like the speaker": Gemini copies the real voice, Qwen clones it, Palabra picks a matching higher or lower voice.')}</small>
+        <small className="field-note">{T('How each person sounds in the other language, on both phones. "Like the speaker": Gemini copies the real voice.')}</small>
       </section>
 
       <section className="group">
-        <h3>{T('Models')}</h3>
-        <div className="field">
-          <label>{T('Palabra model')}</label>
-          <Segmented
-            size="sm"
-            value={s.settings.palabraModel}
-            onChange={(palabraModel) => set({ palabraModel })}
-            options={[
-              { value: 'auto', label: T('Delta2 when possible') },
-              { value: 'standard', label: T('Always standard') },
-            ]}
-          />
-          <small>{T("Delta2 is Palabra's newest model but supports only EN, DE, ES, FR, IT, NL, PT, RU (not Turkish or Hungarian).")}</small>
-        </div>
-        <div className="providers">
-          {PROVIDERS.map((p) => {
-            const ok = cfg?.providers[p.id as 'gemini' | 'qwen' | 'palabra'];
-            return (
-              <div key={p.id} className="provider-row">
-                <span className={`pill ${ok ? 'ok' : 'missing'}`}>{T(ok ? 'ready' : 'no key')}</span>
-                <span>
-                  <b>{p.name}</b> · {p.id === 'gemini' ? cfg?.models.gemini : p.id === 'qwen' ? cfg?.models.qwen : 'Delta2 / standard'}
-                </span>
-              </div>
-            );
-          })}
-          {cfg && !(cfg.providers.gemini && cfg.providers.qwen && cfg.providers.palabra) ? (
+        <h3>{T('Translation')}</h3>
+        {solo ? (
+          <small className="field-note">{T('On one phone the translation plays as soon as the speaker taps Done.')}</small>
+        ) : (
+          <div className="field">
+            <label>{T('Translation delay')}</label>
+            <Segmented size="sm" ariaLabel={T('Translation delay')} value={s.delay} options={DELAYS.map((ms) => ({ value: ms, label: delayLabel(ms, ui) }))} onChange={(ms) => conv.setDelay(ms)} />
             <small>
-              {T('Models without a key are hidden from the model switch. To add one: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, QWEN_API_KEY, PALABRA_API_KEY), then redeploy.')}
+              {T('Live plays the translation the moment it arrives: fastest, but Gemini speaks in bursts. 2 s and 4 s wait until that much is ready (or that long has passed), so it flows in whole phrases. Gemini itself needs about 1.5 s on top. Both phones use the same setting.')}
             </small>
-          ) : null}
+          </div>
+        )}
+        <div className="providers">
+          <div className="provider-row">
+            <span className={`pill ${!cfg || cfg.providers.gemini ? 'ok' : 'missing'}`}>{T(!cfg || cfg.providers.gemini ? 'ready' : 'no key')}</span>
+            <span>
+              <b>Gemini</b> · {cfg?.models.gemini ?? 'gemini-4-live-translate'}
+            </span>
+          </div>
+          {cfg && !cfg.providers.gemini ? <small>{T('To add the key: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY), then redeploy.')}</small> : null}
         </div>
       </section>
 
@@ -251,7 +240,7 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
           </>
         )}
         <div className="row">
-          <button type="button" className={`btn btn-sm ${s.provider === 'echo' ? 'btn-primary' : ''}`} onClick={() => conv.setProvider(s.provider === 'echo' ? 'gemini' : 'echo')}>
+          <button type="button" className={`btn btn-sm ${s.provider === 'echo' ? 'btn-primary' : ''}`} onClick={() => conv.setTestMode(s.provider !== 'echo')}>
             {T(s.provider === 'echo' ? 'Leave test mode' : 'Test mode (no AI)')}
           </button>
         </div>

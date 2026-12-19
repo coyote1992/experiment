@@ -1,8 +1,6 @@
 import type { ProviderId } from '../languages';
 import { TranslationSession, type SessionEvents, type SessionOptions } from './base';
 import { GeminiSession } from './gemini';
-import { QwenSession } from './qwen';
-import { PalabraSession } from './palabra';
 import { resampleInt16 } from '../util';
 
 /** "Connection test" provider: no AI — sends your own voice to the other phone, slightly delayed. */
@@ -46,10 +44,6 @@ export function createSession(provider: ProviderId, opts: SessionOptions, events
   switch (provider) {
     case 'gemini':
       return new GeminiSession(opts, events);
-    case 'qwen':
-      return new QwenSession(opts, events);
-    case 'palabra':
-      return new PalabraSession(opts, events);
     default:
       return new EchoSession(opts, events);
   }

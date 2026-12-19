@@ -1,5 +1,5 @@
 /**
- * Gap-free playback of streamed 16-bit PCM chunks (24 kHz from all three providers).
+ * Gap-free playback of streamed 16-bit PCM chunks (Gemini speaks 24 kHz).
  * Chunks are scheduled back-to-back on the AudioContext clock with a small jitter buffer.
  */
 export class PcmPlayer {
@@ -101,7 +101,7 @@ export class PcmPlayer {
  * Gemini speaks in bursts: a phrase, then a pause while it waits for more of the speaker's words.
  * Played the moment they arrive, the phrases come out choppy. This holds the sound back until there
  * is `ms` of it, or the first part has waited `ms`, so the bursts join into fluent speech. When the
- * queue runs dry mid-turn it gathers again the same way.
+ * queue runs dry mid-turn it gathers again the same way. `ms` = 0 plays everything as it comes.
  */
 export class SmoothFeed {
   private held: { pcm: Int16Array; rate: number }[] = [];
@@ -110,12 +110,13 @@ export class SmoothFeed {
 
   constructor(
     private player: PcmPlayer,
-    private ms: number,
+    public ms: number,
   ) {}
 
   push(pcm: Int16Array, rate: number): void {
-    // Still playing: keep it flowing.
-    if (!this.held.length && this.player.playing) {
+    // Live, or still playing: keep it flowing.
+    if (this.ms <= 0 || (!this.held.length && this.player.playing)) {
+      this.flush();
       this.player.enqueue(pcm, rate);
       return;
     }
@@ -141,37 +142,3 @@ export class SmoothFeed {
     this.heldSec = 0;
   }
 }
-
-/** Phone's built-in speech synthesis — used when a model gives text only (e.g. Qwen → Hungarian). */
-export const phoneVoice = {
-  available(): boolean {
-    return typeof window !== 'undefined' && 'speechSynthesis' in window;
-  },
-  unlock(): void {
-    if (!this.available()) return;
-    try {
-      const u = new SpeechSynthesisUtterance(' ');
-      u.volume = 0;
-      speechSynthesis.speak(u);
-    } catch {
-      /* ignore */
-    }
-  },
-  speak(text: string, lang: string): void {
-    if (!this.available() || !text.trim()) return;
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang;
-    const base = lang.split('-')[0];
-    const voices = speechSynthesis.getVoices();
-    const voice = voices.find((v) => v.lang === lang) ?? voices.find((v) => v.lang.toLowerCase().startsWith(base));
-    if (voice) u.voice = voice;
-    u.rate = 1.05;
-    speechSynthesis.speak(u);
-  },
-  get speaking(): boolean {
-    return this.available() && speechSynthesis.speaking;
-  },
-  cancel(): void {
-    if (this.available()) speechSynthesis.cancel();
-  },
-};

@@ -3,7 +3,6 @@
   "framework": "vite",
   "regions": ["fra1"],
   "functions": {
-    "api/qwen.ts": { "maxDuration": 300 },
     "api/npc.ts": { "maxDuration": 60 }
   },
   "rewrites": [{ "source": "/r/:room*", "destination": "/index.html" }],

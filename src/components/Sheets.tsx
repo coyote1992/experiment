@@ -58,12 +58,33 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
   const set = conv.updateSettings.bind(conv);
   const [code, setCode] = useState(conv.api.accessCode);
   const cfg = s.config;
+  const solo = s.settings.mode === 'one';
   // The two people of this conversation, by the language they speak: me and the other side.
   const other = conv.targetLanguage();
   const voiceLangs = [getLanguage(s.settings.lang), ...(other.id !== s.settings.lang ? [other] : [])];
 
   return (
     <Sheet open={open} onClose={onClose} ui={ui} title={T('Settings')}>
+      <section className="group">
+        <h3>{T('Phones')}</h3>
+        <div className="field">
+          <Segmented
+            ariaLabel={T('Phones')}
+            value={s.settings.mode}
+            onChange={(mode) => conv.setMode(mode)}
+            options={[
+              { value: 'two', label: `📱📱 ${T('Two phones')}` },
+              { value: 'one', label: `📱 ${T('One phone')}` },
+            ]}
+          />
+          <small>
+            {solo
+              ? T('You share this phone and take turns. The translation is said out loud on this phone.')
+              : T('Each of you uses your own phone, best with earphones.')}
+          </small>
+        </div>
+      </section>
+
       <section className="group">
         <h3>{T('You')}</h3>
         <div className="field">
@@ -75,30 +96,32 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
           <input id="s-name" className="input" value={s.settings.name} maxLength={24} onChange={(e) => set({ name: e.target.value })} />
         </div>
         <div className="field">
-          <label htmlFor="s-practice">{T('Practice language (used while you are alone)')}</label>
+          <label htmlFor="s-practice">{T(solo ? 'The other person speaks' : 'Practice language (used while you are alone)')}</label>
           <LanguageSelect id="s-practice" ui={ui} value={s.settings.practiceLang} onChange={(practiceLang) => set({ practiceLang })} />
         </div>
       </section>
 
       <section className="group">
         <h3>{T('Talking')}</h3>
-        <div className="field">
-          <label>{T('Mode')}</label>
-          <Segmented
-            value={s.settings.talkMode}
-            onChange={(talkMode) => set({ talkMode })}
-            options={[
-              { value: 'tap', label: T('Tap to talk') },
-              { value: 'handsfree', label: T('Hands-free') },
-            ]}
-          />
-          <small>
-            {s.settings.talkMode === 'tap'
-              ? T('Tap the mic, speak, tap again. Or hold it while you talk. Translation streams while you speak.')
-              : T('The mic listens all the time; a turn starts when you talk and ends after a pause. Best with headphones.')}
-          </small>
-        </div>
-        {s.settings.talkMode === 'tap' ? (
+        {solo ? null : (
+          <div className="field">
+            <label>{T('Mode')}</label>
+            <Segmented
+              value={s.settings.talkMode}
+              onChange={(talkMode) => set({ talkMode })}
+              options={[
+                { value: 'tap', label: T('Tap to talk') },
+                { value: 'handsfree', label: T('Hands-free') },
+              ]}
+            />
+            <small>
+              {s.settings.talkMode === 'tap'
+                ? T('Tap the mic, speak, tap again. Or hold it while you talk. Translation streams while you speak.')
+                : T('The mic listens all the time; a turn starts when you talk and ends after a pause. Best with headphones.')}
+            </small>
+          </div>
+        )}
+        {s.settings.talkMode === 'tap' || solo ? (
           <div className="field">
             <label>{T('Stop automatically after silence')}</label>
             <Segmented
@@ -129,7 +152,7 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
             />
           </div>
         )}
-        <Toggle checked={s.settings.monitor} onChange={(monitor) => set({ monitor })} label={T('Hear my own translation too')} hint={T('Normally only your partner hears it.')} />
+        {solo ? null : <Toggle checked={s.settings.monitor} onChange={(monitor) => set({ monitor })} label={T('Hear my own translation too')} hint={T('Normally only your partner hears it.')} />}
       </section>
 
       <section className="group">

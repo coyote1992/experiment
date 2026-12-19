@@ -188,6 +188,26 @@ const TR: Record<string, string> = {
   'Like the speaker': 'Konuşan gibi',
   'How each person sounds in the other language, with every model and on both phones. "Like the speaker": Gemini copies the real voice, Qwen clones it, Palabra picks a matching higher or lower voice.':
     'Her kişinin diğer dilde nasıl duyulacağı; tüm modellerde ve iki telefonda da geçerlidir. "Konuşan gibi": Gemini gerçek sesi taklit eder, Qwen klonlar, Palabra uygun ince veya kalın bir ses seçer.',
+  // One phone
+  Phones: 'Telefonlar',
+  'Two phones': 'İki telefon',
+  'One phone': 'Tek telefon',
+  'Live interpreter on one phone': 'Tek telefonda canlı tercüman',
+  'Put the phone between you, with the sound up.': 'Telefonu aranıza koyun, sesi açık olsun.',
+  'Tap the mic, speak, tap again — the phone says it out loud in the other language and writes it down.':
+    'Mikrofona dokun, konuş, tekrar dokun — telefon bunu diğer dilde sesli söyler ve yazar.',
+  'Then the other person taps and answers: the phone switches sides by itself.': 'Sonra karşındaki dokunup cevap verir: telefon tarafı kendisi değiştirir.',
+  'The other person speaks': 'Karşımdakinin dili',
+  'The microphone is only sent to the translation model while someone is talking.': 'Mikrofon sesi yalnızca biri konuşurken çeviri modeline gönderilir.',
+  'You share this phone and take turns. The translation is said out loud on this phone.': 'Bu telefonu paylaşır ve sırayla konuşursunuz. Çeviri bu telefonda sesli okunur.',
+  'Each of you uses your own phone, best with earphones.': 'Her biriniz kendi telefonunu kullanır, en iyisi kulaklıkla.',
+  Conversation: 'Konuşma',
+  'Who is speaking?': 'Kim konuşuyor?',
+  'Tap the mic and speak {lang}': 'Mikrofona dokun ve {lang} konuş',
+  'Put the phone between you. Tap the mic, speak, then tap again: the phone says it out loud in the other language and writes it here. Then it is the other person’s turn.':
+    'Telefonu aranıza koyun. Mikrofona dokunun, konuşun, sonra tekrar dokunun: telefon bunu diğer dilde sesli söyler ve buraya yazar. Sonra sıra karşınızdakine geçer.',
+  'Still translating — one moment': 'Hâlâ çeviriyor — bir saniye',
+  'Finish this turn first': 'Önce bu sırayı bitirin',
 };
 
 /** Translate an English UI string into the interface language. */

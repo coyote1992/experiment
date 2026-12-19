@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { practiceName, type Conversation, type Scenario, type Turn } from '../lib/conversation';
+import { practiceName, type Conversation, type Scenario, type SoloSide, type Turn } from '../lib/conversation';
 import { useStore } from '../lib/store';
 import { getLanguage, pairSupport, PROVIDERS, type ProviderId } from '../lib/languages';
 import { formatSeconds } from '../lib/util';
@@ -8,7 +8,7 @@ import { Icon, QR, Segmented } from './ui';
 import { InviteSheet, SettingsSheet } from './Sheets';
 
 /** Writes a 0..1 level into the CSS variable --lvl of the element, every animation frame. */
-function useLevel(read: () => number) {
+export function useLevel(read: () => number) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let raf = 0;
@@ -53,16 +53,7 @@ export function Live({ conv }: { conv: Conversation }) {
   const partnerTurns = s.turns.filter((t) => !t.mine);
   const partnerSpeaking = s.partnerTurnLive || s.playing;
 
-  // Models without an API key on the server are left out until one is added (if none has a key,
-  // all are shown, flagged, so the switch isn't empty).
-  const anyUsable = PROVIDERS.some((p) => conv.isUsable(p.id));
-  const providerOptions = PROVIDERS.filter((p) => !anyUsable || conv.isUsable(p.id) || p.id === s.provider).map((p) => ({
-    value: p.id as ProviderId,
-    label: p.name,
-    dot: !conv.isUsable(p.id),
-    title: conv.isUsable(p.id) ? p.model : T('{model} — API key not set yet', { model: p.model }),
-  }));
-  if (s.provider === 'echo') providerOptions.push({ value: 'echo', label: T('Test'), dot: false, title: T('Connection test (no AI)') });
+  const providerOptions = providerOptionsFor(conv, s.provider, T);
 
   const linkText = linkLabels(ui);
   let partnerStatus = linkText[s.link];
@@ -193,6 +184,22 @@ export function Live({ conv }: { conv: Conversation }) {
   );
 }
 
+/**
+ * The model switch. Models without an API key on the server are left out until one is added (if
+ * none has a key, all are shown, flagged, so the switch isn't empty).
+ */
+export function providerOptionsFor(conv: Conversation, current: ProviderId, T: (en: string, vars?: Record<string, string>) => string) {
+  const anyUsable = PROVIDERS.some((p) => conv.isUsable(p.id));
+  const options = PROVIDERS.filter((p) => !anyUsable || conv.isUsable(p.id) || p.id === current).map((p) => ({
+    value: p.id as ProviderId,
+    label: p.name,
+    dot: !conv.isUsable(p.id),
+    title: conv.isUsable(p.id) ? p.model : T('{model} — API key not set yet', { model: p.model }),
+  }));
+  if (current === 'echo') options.push({ value: 'echo', label: T('Test'), dot: false, title: T('Connection test (no AI)') });
+  return options;
+}
+
 function IncomingLevel({ conv }: { conv: Conversation }) {
   const ref = useLevel(useRef(() => conv.player.level()).current);
   return (
@@ -221,12 +228,13 @@ function TurnList(props: { turns: Turn[]; conv: Conversation; ui: Ui; perspectiv
   );
 }
 
-function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Conversation; ui: Ui; perspective: 'me' | 'partner' }) {
+/** `solo`: one shared phone — the translation large (for the listener), the original small below. */
+export function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Conversation; ui: Ui; perspective: 'me' | 'partner' | 'solo' }) {
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const src = getLanguage(turn.srcLang);
   const tgt = getLanguage(turn.tgtLang);
-  const primary = perspective === 'partner' ? turn.translation : turn.source;
-  const secondary = perspective === 'partner' ? turn.source : turn.translation;
+  const primary = perspective === 'me' ? turn.source : turn.translation;
+  const secondary = perspective === 'me' ? turn.translation : turn.source;
   const live = turn.status === 'live' || turn.status === 'connecting' || turn.status === 'finishing';
   const statusText: Record<Turn['status'], string> = {
     connecting: T('connecting…'),
@@ -238,6 +246,7 @@ function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Conversat
   return (
     <article className={`turn ${turn.status}`}>
       <p className={`primary ${primary ? '' : 'placeholder'}`}>
+        {perspective === 'solo' && primary ? <span className="flag-lead">{tgt.flag}</span> : null}
         {primary || (live ? <span className="dots" aria-label={T('waiting')}>
           <i />
           <i />
@@ -246,7 +255,7 @@ function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Conversat
       </p>
       {secondary ? (
         <p className="secondary">
-          <span className="tag">{perspective === 'partner' ? `${src.flag} ${T('original')}` : `${tgt.flag} ${T('they hear')}`}</span> {secondary}
+          <span className="tag">{perspective === 'solo' ? src.flag : perspective === 'partner' ? `${src.flag} ${T('original')}` : `${tgt.flag} ${T('they hear')}`}</span> {secondary}
         </p>
       ) : null}
       {turn.error ? <p className="turn-error">{turn.error}</p> : null}
@@ -266,11 +275,15 @@ function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Conversat
   );
 }
 
-function MicButton({ conv, ui }: { conv: Conversation; ui: Ui }) {
+/**
+ * The mic button. `idleLabel` + `tone`: one shared phone — always tap to talk, coloured for whoever's
+ * turn it is, with the hint in their language.
+ */
+export function MicButton({ conv, ui, idleLabel, tone }: { conv: Conversation; ui: Ui; idleLabel?: string; tone?: SoloSide }) {
   const T = (en: string) => t(ui, en);
   const s = useStore(conv.store);
   const ref = useLevel(useRef(() => (conv.mic.active ? conv.mic.level : 0)).current);
-  const handsfree = s.settings.talkMode === 'handsfree';
+  const handsfree = s.settings.talkMode === 'handsfree' && !idleLabel;
   const partnerBusy = s.partnerTurnLive || s.playing || (!s.partnerOnline && s.practice?.status === 'thinking');
 
   let label: string;
@@ -278,11 +291,13 @@ function MicButton({ conv, ui }: { conv: Conversation; ui: Ui }) {
   else if (s.mic === 'connecting') label = T('Connecting… you can already talk');
   else if (s.mic === 'live') label = T(handsfree ? 'Listening… stops after a pause' : 'Listening — tap when you finish');
   else if (s.mic === 'finishing') label = T('Finishing the translation…');
+  else if (idleLabel) label = idleLabel;
   else if (handsfree) label = T(s.handsfreeArmed ? (partnerBusy ? 'Partner is speaking…' : 'Hands-free: just start talking') : 'Hands-free paused — tap to resume');
   else label = T(partnerBusy ? 'Partner is speaking — wait, then tap' : 'Tap to talk · hold for push-to-talk');
 
   const busy = s.mic !== 'idle';
-  const cls = ['mic', s.mic, handsfree && s.handsfreeArmed && !busy ? 'armed' : '', s.micError && !conv.mic.active ? 'blocked' : ''].join(' ');
+  const blocked = Boolean(s.micError && !conv.mic.active);
+  const cls = ['mic', s.mic, handsfree && s.handsfreeArmed && !busy ? 'armed' : '', blocked ? 'blocked' : '', tone && !busy && !blocked ? `tone-${tone}` : ''].join(' ');
 
   return (
     <div className="mic-wrap" ref={ref}>

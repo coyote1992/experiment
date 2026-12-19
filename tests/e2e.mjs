@@ -291,7 +291,7 @@ try {
     await D.goto(`http://127.0.0.1:${PORT}/?code=letmein`);
     await D.waitForSelector('button.btn-xl');
     await D.click('button.btn-xl');
-    await D.waitForSelector('.seg[role="radiogroup"]');
+    await D.waitForSelector('[aria-label="Translation model"]');
     const models = await D.locator('[aria-label="Translation model"] button').allInnerTexts();
     const provider = await D.evaluate(() => window.tolmacs.state.provider);
     check('Model without a key is hidden from the switch', models.length === 2 && !models.some((m) => /qwen/i.test(m)), models.join(' | '));
@@ -333,6 +333,94 @@ try {
     await P.locator('button[aria-label="End practice"]').click();
     const s3 = await state(P);
     check('Ending practice clears it and shows the invite again', !s3.practice && s3.turns.length === 0 && (await P.locator('.invite-inline').count()) === 1);
+    await ctx.close();
+  }
+
+  // ── One phone: two people share this phone and take turns (English ↔ Turkish)
+  {
+    const ctx = await browser.newContext({ ...phone, locale: 'en-US' });
+    const S = await ctx.newPage();
+    S.on('pageerror', (e) => console.log('[S pageerror]', e.message));
+    await S.goto(`http://127.0.0.1:${PORT}/?code=letmein`);
+    await S.waitForSelector('button.btn-xl');
+    await S.locator('[aria-label="Phones"] button', { hasText: 'One phone' }).click();
+    await S.selectOption('#lang', 'en');
+    await S.selectOption('#other-lang', 'tr');
+    await sleep(200);
+    await S.screenshot({ path: path.join(OUT, '12-one-phone-lobby.png') });
+    await S.click('button.btn-xl');
+    await S.waitForSelector('.who-toggle');
+    const solo = () => S.evaluate(() => {
+      const c = window.tolmacs;
+      const t = c.state.turns[c.state.turns.length - 1];
+      return { side: c.state.soloSide, mic: c.state.mic, playing: c.player.playing, turn: t, turns: c.state.turns, room: c.room, link: c.state.link, label: document.querySelector('.mic-label')?.textContent ?? '' };
+    });
+    const s0 = await solo();
+    check('One phone: no link to another phone is started', s0.room === null, `link=${s0.link}`);
+    check('One phone: the English side speaks first, hint in English', s0.side === 'me' && /speak English/.test(s0.label), s0.label);
+
+    // A turn on the shared phone: tap, speak, tap. Translated sound must wait until the mic is off.
+    async function soloTurn(ms) {
+      const n = (await solo()).turns.length;
+      const box = await S.locator('button.mic').boundingBox();
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await S.mouse.click(x, y);
+      let audioWhileTalking = false;
+      let playedWhileTalking = false;
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) {
+        const r = await solo();
+        if (r.mic === 'live' && r.turn?.hasAudio) {
+          audioWhileTalking = true;
+          if (r.playing) playedWhileTalking = true;
+        }
+        await sleep(120);
+      }
+      await S.mouse.click(x, y);
+      let playedAfter = false;
+      const t1 = Date.now();
+      while (Date.now() - t1 < 4000 && !playedAfter) {
+        playedAfter = (await solo()).playing;
+        await sleep(100);
+      }
+      const t2 = Date.now();
+      let r = await solo();
+      while (Date.now() - t2 < 20000 && !(r.turns.length > n && r.mic === 'idle' && ['done', 'error'].includes(r.turn.status))) {
+        await sleep(200);
+        r = await solo();
+      }
+      return { ...r, audioWhileTalking, playedWhileTalking, playedAfter };
+    }
+
+    await S.evaluate(() => window.tolmacs.setProvider('gemini'));
+    const logStart = log.length;
+    const r1 = await soloTurn(3200);
+    check('One phone: English → Turkish, translated and written in the chat', r1.turn.status === 'done' && r1.turn.side === 'me' && r1.turn.srcLang === 'en' && r1.turn.tgtLang === 'tr' && Boolean(r1.turn.translation) && r1.turn.hasAudio, `"${r1.turn.translation}" src "${r1.turn.source}"`);
+    check('One phone: the translation is held while the speaker talks, then said out loud', r1.audioWhileTalking && !r1.playedWhileTalking && r1.playedAfter, `audioWhileTalking=${r1.audioWhileTalking} playedWhileTalking=${r1.playedWhileTalking} playedAfter=${r1.playedAfter}`);
+    check('One phone: after the English turn it switches to the Turkish side (hint in Turkish)', r1.side === 'other' && /Türkçe konuş/.test(r1.label), `side=${r1.side} label=${r1.label}`);
+    await sleep(500);
+    await S.screenshot({ path: path.join(OUT, '13-one-phone.png') });
+
+    const r2 = await soloTurn(3200);
+    check('One phone: Turkish → English, then back to the English side', r2.turn.status === 'done' && r2.turn.side === 'other' && r2.turn.srcLang === 'tr' && r2.turn.tgtLang === 'en' && r2.turn.hasAudio && r2.side === 'me', `"${r2.turn.translation}" side=${r2.side}`);
+    const sLog = log.slice(logStart).join('\n');
+    check('One phone: the English speaker sounds male in Turkish (Charon), the Turkish speaker female in English (Kore)', /gemini token .*target=tr voice=Charon/.test(sLog) && /gemini token .*target=en voice=Kore/.test(sLog));
+
+    await S.evaluate(() => window.tolmacs.setProvider('palabra'));
+    const pStart = log.length;
+    const r3 = await soloTurn(3200);
+    check('One phone with Palabra: English → Turkish in a male voice', r3.turn.status === 'done' && r3.turn.hasAudio && /palabra set_task src=en tgt=tr .*voice=default_low/.test(log.slice(pStart).join('\n')), `"${r3.turn.translation}" label=${r3.turn.label}`);
+
+    await S.locator('.who-btn.me').click();
+    check('One phone: the toggle can be set by hand', (await solo()).side === 'me');
+    await sleep(1500);
+    await S.screenshot({ path: path.join(OUT, '14-one-phone-history.png') });
+
+    await S.evaluate(() => window.tolmacs.setMode('two'));
+    await S.waitForSelector('.panel.partner');
+    const back = await S.evaluate(() => ({ room: Boolean(window.tolmacs.room), mode: window.tolmacs.state.settings.mode }));
+    check('Switching back to two phones starts the link again', back.room && back.mode === 'two');
     await ctx.close();
   }
 

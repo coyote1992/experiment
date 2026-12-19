@@ -927,6 +927,118 @@ p {
   color: var(--text);
 }
 
+/* ───────── one phone ───────── */
+
+.lobby-card > .seg {
+  align-self: stretch;
+}
+.lobby-card > .seg button {
+  flex: 1;
+  padding: 10px 12px;
+}
+
+.live.solo {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'top' 'chat' 'controls';
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.panel.chat {
+  grid-area: chat;
+}
+.solo-intro {
+  margin: auto 0;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.5;
+  padding: 0 8px;
+}
+.solo-intro p + p {
+  color: var(--faint);
+}
+.solo-intro .pair {
+  font-size: 40px;
+  letter-spacing: 4px;
+}
+.bubble {
+  display: flex;
+}
+.bubble.me {
+  justify-content: flex-end;
+}
+.bubble .turn {
+  max-width: 90%;
+}
+.bubble.me .turn {
+  border-right: 3px solid var(--me);
+}
+.bubble.other .turn {
+  border-left: 3px solid var(--partner);
+}
+.bubble:last-child .turn .primary {
+  font-size: 21px;
+}
+.flag-lead {
+  margin-right: 8px;
+}
+
+.panel.solo-controls {
+  grid-area: controls;
+  padding: 12px 14px 14px;
+  align-items: center;
+  gap: 10px;
+}
+.who-toggle {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.who-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 10px;
+  border-radius: 14px;
+  border: 2px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 700;
+  transition: border-color 0.2s, background 0.2s, color 0.2s;
+}
+.who-btn .flag {
+  font-size: 22px;
+  line-height: 1;
+}
+.who-btn.me.on {
+  border-color: var(--me);
+  background: rgba(139, 123, 255, 0.16);
+  color: var(--text);
+}
+.who-btn.other.on {
+  border-color: var(--partner);
+  background: rgba(47, 216, 192, 0.13);
+  color: var(--text);
+}
+.who-btn:disabled {
+  cursor: default;
+}
+.who-btn:disabled:not(.on) {
+  opacity: 0.45;
+}
+.mic.tone-other {
+  background: linear-gradient(145deg, #34e0c8, #17b39d);
+  box-shadow: 0 10px 30px rgba(23, 179, 157, 0.35);
+}
+
 /* ───────── wide screens: side by side ───────── */
 
 @media (min-width: 860px) {
@@ -956,6 +1068,9 @@ p {
   }
   .panel-head {
     padding: 8px 12px;
+  }
+  .who-btn {
+    padding: 8px 10px;
   }
 }
 

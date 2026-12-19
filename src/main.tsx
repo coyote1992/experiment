@@ -5,6 +5,7 @@ import { useStore } from './lib/store';
 import { randomCode } from './lib/util';
 import { Lobby } from './components/Lobby';
 import { Live } from './components/Live';
+import { Solo } from './components/Solo';
 import './styles.css';
 
 // Room comes from the URL (/r/<code>); opening the bare site creates a new room.
@@ -32,7 +33,8 @@ function App() {
   useEffect(() => {
     document.documentElement.lang = conv.ui;
   }, [s.settings.lang]);
-  return s.phase === 'lobby' ? <Lobby conv={conv} /> : <Live conv={conv} />;
+  if (s.phase === 'lobby') return <Lobby conv={conv} />;
+  return s.settings.mode === 'one' ? <Solo conv={conv} /> : <Live conv={conv} />;
 }
 
 createRoot(document.getElementById('root')!).render(

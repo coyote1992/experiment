@@ -2,6 +2,13 @@
 
 Two people open the same link on two phones and put on headphones. Each one sees two halves of the screen: the partner on top, themselves below. When one of you talks, your phone streams your voice to a live speech-to-speech translation model. The other phone plays the translated voice and shows the text. Then the other person replies.
 
+**One phone** (the lobby's second tab, or Settings → Phones): both people share a single phone, for example lying on the table between you. There is one mic button and a toggle that shows who speaks now (🇬🇧 English / 🇹🇷 Türkçe). Tap the mic, speak, and tap again. The phone then says the translation out loud in the other language and writes it in the chat. After each turn the toggle switches to the other person by itself; you can also set it by hand. Details:
+- The translated sound is held until the speaker taps stop, so the loudspeaker never talks over them or leaks into the mic.
+- The hint under the mic is in the language of whoever's turn it is.
+- If nothing was understood, the toggle stays put so the same person can try again.
+- The voices follow the same speaker rule as below.
+- No second phone is linked, and the mode is remembered on the phone.
+
 The model switch at the top (**Gemini · Qwen · Palabra**) changes the model for both phones at once. That way the same conversation can be A/B tested on all three.
 
 | Switch | Model | English ↔ Turkish | Notes |
@@ -21,9 +28,9 @@ You can pick any of the 25 languages in the list.
 
 ## How to talk
 
-- **Tap to talk** (default): tap the mic, speak, then tap again. Translation streams while you speak, so your partner hears it with a short delay.
+- **Tap to talk** (default): tap the mic, speak, then tap again. On two phones the translation streams while you speak, so your partner hears it with a short delay. On one phone it plays as soon as you tap again.
 - **Hold**: keep the mic pressed while you talk (push-to-talk).
-- **Hands-free** (Settings): the app notices when you start speaking and ends the turn after a pause.
+- **Hands-free** (Settings, two phones only): the app notices when you start speaking and ends the turn after a pause.
 
 ### Practise with an AI partner
 

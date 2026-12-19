@@ -1,0 +1,242 @@
+// End-to-end test: two "phones" (Chromium contexts) join one room, link up over WebRTC
+// (PeerJS cloud signalling), and talk through every provider adapter against local mocks.
+//   node tests/e2e.mjs [screenshotDir]
+import fs from 'node:fs';
+import path from 'node:path';
+import { createServer } from 'vite';
+import { createRequire } from 'node:module';
+import { startGemini, startQwen, startPalabra, log } from './mock-providers.mjs';
+
+// Playwright is pre-installed globally in the dev container; require() resolves it.
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const OUT = process.argv[2] || path.resolve('test-results');
+fs.mkdirSync(OUT, { recursive: true });
+const PORT = 5199;
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Speech-like fake microphone: 2.4 s of modulated tone, then 2.6 s silence, looped by Chromium.
+function makeFakeSpeech(file) {
+  const rate = 48000;
+  const secs = 5;
+  const n = rate * secs;
+  const data = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    let s = 0;
+    if (t > 0.3 && t < 2.7) {
+      const syll = 0.5 + 0.5 * Math.sin(2 * Math.PI * 4 * t);
+      s = syll * (0.35 * Math.sin(2 * Math.PI * 180 * t) + 0.2 * Math.sin(2 * Math.PI * 360 * t) + 0.1 * Math.sin(2 * Math.PI * 720 * t));
+    }
+    data.writeInt16LE(Math.round(s * 20000), i * 2);
+  }
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0);
+  h.writeUInt32LE(36 + data.length, 4);
+  h.write('WAVE', 8);
+  h.write('fmt ', 12);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 2, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write('data', 36);
+  h.writeUInt32LE(data.length, 40);
+  fs.writeFileSync(file, Buffer.concat([h, data]));
+}
+
+const env = {
+  ACCESS_CODE: 'letmein',
+  GEMINI_API_KEY: 'mock',
+  GEMINI_API_BASE: 'http://127.0.0.1:7101',
+  GEMINI_WS_BASE: 'ws://127.0.0.1:7101',
+  QWEN_API_KEY: 'mock',
+  QWEN_REALTIME_URL: 'ws://127.0.0.1:7102/api-ws/v1/realtime',
+  QWEN_TOKEN_URL: 'http://127.0.0.1:7102/api/v1/tokens',
+  PALABRA_API_KEY: 'mock',
+  PALABRA_API_URL: 'http://127.0.0.1:7103',
+  PALABRA_STREAM_BASE: 'ws://127.0.0.1:7103',
+};
+Object.assign(process.env, env);
+
+await startGemini(7101);
+const qwenDirect = await startQwen(7102);
+await startPalabra(7103);
+
+const vite = await createServer({ server: { port: PORT, host: '127.0.0.1' }, logLevel: 'error' });
+await vite.listen();
+
+const wav = path.join(OUT, 'fake-speech.wav');
+makeFakeSpeech(wav);
+const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+const browser = await chromium.launch({
+  args: [
+    '--use-fake-ui-for-media-stream',
+    '--use-fake-device-for-media-stream',
+    `--use-file-for-fake-audio-capture=${wav}`,
+    '--autoplay-policy=no-user-gesture-required',
+    '--disable-features=WebRtcHideLocalIpsWithMdns',
+  ],
+  proxy: proxy ? { server: proxy, bypass: '127.0.0.1,localhost' } : undefined,
+});
+
+const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['microphone'] };
+const ctxA = await browser.newContext(phone);
+const ctxB = await browser.newContext(phone);
+const A = await ctxA.newPage();
+const B = await ctxB.newPage();
+for (const [name, p] of [['A', A], ['B', B]]) {
+  p.on('pageerror', (e) => console.log(`[${name} pageerror]`, e.message));
+  p.on('console', (m) => {
+    if (m.type() === 'error' || m.type() === 'warning') console.log(`[${name} ${m.type()}]`, m.text().slice(0, 200));
+  });
+}
+
+const state = (p) => p.evaluate(() => {
+  const s = window.tolmacs.state;
+  return { phase: s.phase, link: s.link, partnerOnline: s.partnerOnline, provider: s.provider, mic: s.mic, micError: s.micError, turns: s.turns, partner: s.partner, toast: s.toast, config: s.config };
+});
+async function waitFor(p, fn, timeout = 20000, label = 'condition') {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const s = await state(p);
+    if (fn(s)) return s;
+    await sleep(250);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+try {
+  // ── Phone A opens the bare site with the access code → gets a fresh room
+  await A.goto(`http://127.0.0.1:${PORT}/?code=letmein`);
+  await A.waitForSelector('text=Start');
+  const roomUrl = A.url();
+  check('A gets a room URL and the access code is removed from it', /\/r\/[a-z0-9]{6}$/.test(roomUrl), roomUrl);
+  await waitFor(A, (s) => s.config?.access.ok, 5000, 'config');
+  const sA0 = await state(A);
+  check('Server reports all three providers configured', sA0.config.providers.gemini && sA0.config.providers.qwen && sA0.config.providers.palabra);
+  await A.selectOption('#lang', 'hu');
+  await A.fill('#name', 'Gergely');
+  await A.screenshot({ path: path.join(OUT, '1-lobby.png') });
+  await A.click('button.btn-xl');
+  await waitFor(A, (s) => s.phase === 'live' && s.link === 'waiting', 20000, 'A waiting');
+  check('A is live and waiting for a partner', true);
+  await A.screenshot({ path: path.join(OUT, '2-waiting-invite.png') });
+
+  // ── Phone B without the code is blocked, then uses the invite link
+  const invite = await A.evaluate(() => window.tolmacs.inviteUrl());
+  check('Invite link carries room + access code', invite.includes('/r/') && invite.includes('code=letmein'), invite);
+  await B.goto(invite);
+  await B.waitForSelector('text=Start');
+  await B.selectOption('#lang', 'en');
+  await B.fill('#name', 'Anna');
+  await B.click('button.btn-xl');
+  await waitFor(A, (s) => s.partnerOnline, 30000, 'A sees partner');
+  await waitFor(B, (s) => s.partnerOnline, 30000, 'B sees partner');
+  const sA1 = await state(A);
+  check('Phones linked over WebRTC', sA1.link === 'connected' && sA1.partner?.name === 'Anna', `A partner=${sA1.partner?.name} lang=${sA1.partner?.lang}`);
+
+  async function speakTurn(speaker, ms) {
+    const box = await speaker.locator('button.mic').boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await speaker.mouse.move(x, y);
+    await speaker.mouse.down();
+    await speaker.mouse.up(); // quick tap = toggle on
+    await sleep(ms);
+    await speaker.mouse.down();
+    await speaker.mouse.up(); // tap again = stop
+  }
+
+  async function runProvider(id, expectText, opts = {}) {
+    await A.evaluate((id) => window.tolmacs.setProvider(id), id);
+    await waitFor(B, (s) => s.provider === id, 5000, `B synced provider ${id}`);
+    const before = (await state(B)).turns.length;
+    await speakTurn(A, opts.ms ?? 3200);
+    const sB = await waitFor(B, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, `${id} turn done on B`);
+    const turnB = sB.turns[sB.turns.length - 1];
+    const sA = await waitFor(A, (s) => s.mic === 'idle', 10000, 'A idle');
+    const turnA = sA.turns[sA.turns.length - 1];
+    const ok = turnB.status === 'done' && turnB.translation.includes(expectText) && (opts.textOnly ? turnB.phoneVoice : turnB.hasAudio);
+    check(
+      `${id}: A speaks → B receives translation ${opts.textOnly ? '(text + phone voice)' : '+ audio'}`,
+      ok,
+      `B: "${turnB.translation}" / src "${turnB.source}" audio=${turnB.hasAudio} phoneVoice=${turnB.phoneVoice} label=${turnB.label} metrics=${JSON.stringify(turnA.metrics)} err=${turnB.error ?? turnA.error ?? ''}`,
+    );
+    return { turnA, turnB };
+  }
+
+  // ── Connection test mode (no AI): audio relay only
+  await runProvider('echo', 'test audio', { ms: 2000 });
+
+  // ── Gemini (mock) — HU speaker → EN listener
+  await runProvider('gemini', 'hello');
+  await B.screenshot({ path: path.join(OUT, '3-listener-gemini.png') });
+  await A.screenshot({ path: path.join(OUT, '4-speaker-gemini.png') });
+
+  // ── Palabra (mock): hu→en is not Delta2 → standard
+  const pal = await runProvider('palabra', 'Hi, how are you?');
+  check('Palabra picks the standard model for Hungarian', pal.turnB.label === 'Palabra · Standard', pal.turnB.label);
+
+  // ── Qwen direct (temp key) HU→EN with audio
+  await runProvider('qwen', 'Good day.');
+
+  // ── Qwen, other direction EN→HU: text-only target, phone voice on A
+  {
+    await B.evaluate(() => window.tolmacs.setProvider('qwen'));
+    await waitFor(A, (s) => s.provider === 'qwen', 5000, 'A synced qwen');
+    const before = (await state(A)).turns.length;
+    await speakTurn(B, 3200);
+    const sA = await waitFor(A, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, 'qwen en→hu done on A');
+    const t = sA.turns[sA.turns.length - 1];
+    check('qwen EN→HU (text-only target) → A gets text read by the phone voice', t.translation.includes('Jó napot') && t.phoneVoice === true, `A: "${t.translation}" phoneVoice=${t.phoneVoice} label=${t.label}`);
+  }
+
+  // ── Qwen via the /api/qwen WebSocket proxy (direct handshake rejected)
+  await new Promise((r) => qwenDirect.close(r));
+  for (const c of [...(qwenDirect.connections ?? [])]) c.destroy?.();
+  await startQwen(7102, { rejectDirect: true });
+  await A.evaluate(() => localStorage.removeItem('tolmacs.qwenDirect'));
+  await runProvider('qwen', 'Good day.');
+  check('Qwen fell back to the server proxy', log.some((l) => l.includes('qwen ws') && l.includes('via=proxy')));
+
+  // ── Hands-free on A with the speech-like fake mic (bursts + pauses)
+  await A.evaluate(() => window.tolmacs.setProvider('gemini'));
+  await waitFor(B, (s) => s.provider === 'gemini', 5000, 'B synced');
+  const beforeHF = (await state(B)).turns.length;
+  await A.evaluate(() => window.tolmacs.updateSettings({ talkMode: 'handsfree', handsfreeSilenceSec: 1.2 }));
+  const sHF = await waitFor(B, (s) => s.turns.length > beforeHF && s.turns[s.turns.length - 1].status === 'done', 30000, 'hands-free turn');
+  await A.evaluate(() => window.tolmacs.updateSettings({ talkMode: 'tap' }));
+  check('Hands-free: turn starts on voice and ends after a pause', Boolean(sHF.turns[sHF.turns.length - 1].translation), sHF.turns[sHF.turns.length - 1].translation);
+
+  await sleep(800);
+  await B.screenshot({ path: path.join(OUT, '5-listener-history.png') });
+  await A.screenshot({ path: path.join(OUT, '6-speaker-history.png') });
+  await A.locator('button[aria-label="Settings"]').click();
+  await sleep(400);
+  await A.screenshot({ path: path.join(OUT, '7-settings.png') });
+  await A.keyboard.press('Escape');
+
+  // ── Wide screen layout
+  await A.setViewportSize({ width: 1200, height: 800 });
+  await sleep(300);
+  await A.screenshot({ path: path.join(OUT, '8-desktop.png') });
+} catch (err) {
+  check('Unexpected error', false, err.stack || String(err));
+  await A.screenshot({ path: path.join(OUT, 'fail-A.png') }).catch(() => {});
+  await B.screenshot({ path: path.join(OUT, 'fail-B.png') }).catch(() => {});
+} finally {
+  console.log('\n--- mock provider log ---\n' + log.join('\n'));
+  await browser.close();
+  await vite.close();
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+  process.exit(failed.length ? 1 : 0);
+}

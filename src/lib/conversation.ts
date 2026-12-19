@@ -1,0 +1,676 @@
+import { ApiClient, ApiError, type ServerConfig } from './api';
+import { MicCapture, type Frame } from './audio/capture';
+import { PcmPlayer, phoneVoice } from './audio/player';
+import { getLanguage, guessLanguage, pairSupport, PROVIDERS, type Language, type PalabraModelPref, type ProviderId } from './languages';
+import type { PeerMessage, TurnMetrics } from './protocol';
+import { createSession, type TranslationSession } from './providers';
+import { peerOptions, Room, type LinkStatus } from './room';
+import { Store } from './store';
+import { loadJSON, saveJSON, uid } from './util';
+
+export type MicPhase = 'idle' | 'connecting' | 'live' | 'finishing';
+
+export interface Turn {
+  id: string;
+  mine: boolean;
+  name: string;
+  provider: ProviderId;
+  label: string;
+  srcLang: string;
+  tgtLang: string;
+  source: string;
+  translation: string;
+  status: 'connecting' | 'live' | 'finishing' | 'done' | 'error';
+  error?: string;
+  startedAt: number;
+  metrics?: TurnMetrics;
+  phoneVoice?: boolean;
+  hasAudio?: boolean;
+}
+
+export interface Settings {
+  name: string;
+  lang: string;
+  practiceLang: string;
+  talkMode: 'tap' | 'handsfree';
+  autoStopSec: number; // tap mode: 0 = off
+  handsfreeSilenceSec: number;
+  voiceMode: 'clone' | 'standard';
+  palabraModel: PalabraModelPref;
+  monitor: boolean;
+}
+
+export interface Partner {
+  name: string;
+  lang: string;
+  deviceId: string;
+}
+
+export interface State {
+  phase: 'lobby' | 'live';
+  room: string;
+  config: ServerConfig | null;
+  configError: string | null;
+  settings: Settings;
+  provider: ProviderId;
+  providerTs: number;
+  link: LinkStatus;
+  rtt: number | null;
+  partner: Partner | null;
+  partnerOnline: boolean;
+  partnerTurnLive: boolean;
+  playing: boolean;
+  mic: MicPhase;
+  micError: string | null;
+  handsfreeArmed: boolean;
+  turns: Turn[];
+  toast: { id: number; text: string; kind: 'info' | 'error' } | null;
+}
+
+interface ActiveTurn {
+  turn: Turn;
+  session: TranslationSession;
+  target: Language;
+  started: Promise<boolean>;
+  startedAt: number;
+  firstSpeechAt?: number;
+  lastLoudAt?: number;
+  firstAudioAt?: number;
+  lastAudioAt?: number;
+  stopAt?: number;
+  audioSamples: number;
+  audioRate: number;
+  stopping: boolean;
+  unsubscribe: () => void;
+  maxTimer?: ReturnType<typeof setTimeout>;
+  textTimer?: ReturnType<typeof setTimeout>;
+}
+
+const SETTINGS_KEY = 'tolmacs.settings';
+const PROVIDER_KEY = 'tolmacs.provider';
+const DEVICE_KEY = 'tolmacs.device';
+const AUDIO_SLICE = 4800; // 200 ms at 24 kHz per data-channel message
+
+function defaultSettings(): Settings {
+  const lang = guessLanguage();
+  return {
+    name: '',
+    lang,
+    practiceLang: lang === 'en' ? 'hu' : 'en',
+    talkMode: 'tap',
+    autoStopSec: 0,
+    handsfreeSilenceSec: 1.8,
+    voiceMode: 'clone',
+    palabraModel: 'auto',
+    monitor: false,
+  };
+}
+
+function deviceId(): string {
+  let id = localStorage.getItem(DEVICE_KEY);
+  if (!id) {
+    id = uid();
+    localStorage.setItem(DEVICE_KEY, id);
+  }
+  return id;
+}
+
+export class Conversation {
+  readonly api = new ApiClient();
+  readonly mic = new MicCapture();
+  readonly player = new PcmPlayer();
+  readonly store: Store<State>;
+  private room: Room | null = null;
+  private active: ActiveTurn | null = null;
+  private replay = new Map<string, { rate: number; chunks: Int16Array[]; samples: number }>();
+  private wakeLock: { release(): Promise<void> } | null = null;
+  private speechRun = 0;
+  private toastSeq = 0;
+  private toastTimer?: ReturnType<typeof setTimeout>;
+  private micDownAt = 0;
+  private micStartedByPress = false;
+  private micStopOnUp = false;
+  readonly deviceId = deviceId();
+
+  constructor(room: string) {
+    const savedProvider = loadJSON<{ id: ProviderId; ts: number }>(PROVIDER_KEY, { id: 'gemini', ts: 0 });
+    this.store = new Store<State>({
+      phase: 'lobby',
+      room,
+      config: null,
+      configError: null,
+      settings: loadJSON<Settings>(SETTINGS_KEY, defaultSettings()),
+      provider: savedProvider.id,
+      providerTs: savedProvider.ts,
+      link: 'starting',
+      rtt: null,
+      partner: null,
+      partnerOnline: false,
+      partnerTurnLive: false,
+      playing: false,
+      mic: 'idle',
+      micError: null,
+      handsfreeArmed: true,
+      turns: [],
+      toast: null,
+    });
+    setInterval(() => this.poll(), 200);
+  }
+
+  get state(): State {
+    return this.store.get();
+  }
+
+  // ───────────────────────────── setup ─────────────────────────────
+
+  async loadConfig(): Promise<void> {
+    try {
+      const config = await this.api.config();
+      this.store.set({ config, configError: null });
+    } catch (err) {
+      this.store.set({ configError: (err as Error).message });
+    }
+  }
+
+  async submitAccessCode(code: string): Promise<boolean> {
+    this.api.setAccessCode(code);
+    await this.loadConfig();
+    return Boolean(this.state.config?.access.ok);
+  }
+
+  /** Called from the Start button (a user gesture: unlocks audio + asks for the mic). */
+  async join(): Promise<void> {
+    await this.player.unlock();
+    phoneVoice.unlock();
+    try {
+      await this.mic.start();
+      this.store.set({ micError: null });
+    } catch (err) {
+      this.store.set({ micError: micErrorText(err) });
+    }
+    this.mic.onFrames((f) => this.onFrame(f));
+    this.store.set({ phase: 'live' });
+    void this.keepAwake();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        void this.keepAwake();
+        void this.player.resume();
+        void this.mic.resume();
+      }
+    });
+    const cfg = this.state.config;
+    this.room = new Room(this.state.room, peerOptions(cfg?.iceServers ?? null, cfg?.peer), {
+      onStatus: (link) => this.store.set({ link }),
+      onMessage: (m) => this.onPeer(m),
+      onConnected: () => this.sendHello(),
+      onDisconnected: () => this.onPartnerGone(),
+      onRtt: (ms) => this.store.set({ rtt: Math.round(ms) }),
+    });
+    this.room.start();
+  }
+
+  async retryMic(): Promise<void> {
+    try {
+      await this.mic.start();
+      this.store.set({ micError: null });
+    } catch (err) {
+      this.store.set({ micError: micErrorText(err) });
+    }
+  }
+
+  private async keepAwake(): Promise<void> {
+    try {
+      const nav = navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> } };
+      if (!nav.wakeLock || document.visibilityState !== 'visible') return;
+      await this.wakeLock?.release().catch(() => undefined);
+      this.wakeLock = await nav.wakeLock.request('screen');
+    } catch {
+      /* not supported / denied */
+    }
+  }
+
+  // ───────────────────────────── settings ─────────────────────────────
+
+  updateSettings(patch: Partial<Settings>): void {
+    const settings = { ...this.state.settings, ...patch };
+    this.store.set({ settings });
+    saveJSON(SETTINGS_KEY, settings);
+    if (patch.lang !== undefined || patch.name !== undefined) {
+      this.room?.send({ t: 'profile', name: settings.name, lang: settings.lang });
+    }
+  }
+
+  setProvider(id: ProviderId): void {
+    const ts = Date.now();
+    this.store.set({ provider: id, providerTs: ts });
+    saveJSON(PROVIDER_KEY, { id, ts });
+    this.room?.send({ t: 'provider', id, ts });
+  }
+
+  /** Language my speech is translated into: the partner's, or the practice language when alone. */
+  targetLanguage(): Language {
+    const s = this.state;
+    return getLanguage(s.partnerOnline && s.partner ? s.partner.lang : s.settings.practiceLang);
+  }
+
+  inviteUrl(): string {
+    const code = this.api.accessCode;
+    return `${location.origin}/r/${this.state.room}${code ? `?code=${encodeURIComponent(code)}` : ''}`;
+  }
+
+  // ───────────────────────────── mic button ─────────────────────────────
+
+  /** Quick tap toggles; press-and-hold (>0.6 s) works as push-to-talk. */
+  micDown(): void {
+    void this.player.resume();
+    if (this.state.micError && !this.mic.active) {
+      void this.retryMic();
+      return;
+    }
+    if (this.state.settings.talkMode === 'handsfree' && !this.active) {
+      const armed = !this.state.handsfreeArmed;
+      this.store.set({ handsfreeArmed: armed });
+      this.toast(armed ? 'Hands-free on: just start talking' : 'Hands-free paused');
+      return;
+    }
+    if (this.active) {
+      this.micStopOnUp = true;
+      return;
+    }
+    this.micDownAt = performance.now();
+    this.micStartedByPress = true;
+    void this.startTurn('tap');
+  }
+
+  micUp(): void {
+    if (this.micStopOnUp) {
+      this.micStopOnUp = false;
+      void this.stopTurn();
+    } else if (this.micStartedByPress && performance.now() - this.micDownAt > 600) {
+      void this.stopTurn();
+    }
+    this.micStartedByPress = false;
+  }
+
+  // ───────────────────────────── speaking turn ─────────────────────────────
+
+  async startTurn(trigger: 'tap' | 'voice'): Promise<void> {
+    if (this.active) return;
+    const s = this.state;
+    const source = getLanguage(s.settings.lang);
+    const target = this.targetLanguage();
+    const provider = s.provider;
+    const support = pairSupport(provider, source, target, s.settings.palabraModel);
+    const providerName = PROVIDERS.find((p) => p.id === provider)?.name ?? provider;
+    if (!support.ok) {
+      this.toast(support.notes[0] ?? 'This language pair is not supported by this model', 'error');
+      return;
+    }
+    if (provider !== 'echo' && s.config && !s.config.providers[provider as 'gemini' | 'qwen' | 'palabra']) {
+      this.toast(`${providerName} isn't set up yet — its API key is missing on the server (see Settings → Setup).`, 'error');
+      return;
+    }
+    if (!this.mic.active) {
+      await this.retryMic();
+      if (!this.mic.active) {
+        this.toast(this.state.micError ?? 'Microphone unavailable', 'error');
+        return;
+      }
+    }
+
+    const turn: Turn = {
+      id: uid(),
+      mine: true,
+      name: s.settings.name || 'Me',
+      provider,
+      label: support.label,
+      srcLang: source.id,
+      tgtLang: target.id,
+      source: '',
+      translation: '',
+      status: 'connecting',
+      startedAt: Date.now(),
+      phoneVoice: support.ttsFallback,
+    };
+    this.addTurn(turn);
+    this.store.set({ mic: 'connecting' });
+    this.room?.send({ t: 'turn', id: turn.id, phase: 'start', provider, label: support.label, srcLang: source.id, tgtLang: target.id, name: turn.name });
+
+    const listenLocally = () => this.state.settings.monitor || !this.state.partnerOnline;
+    let active: ActiveTurn;
+    const session = createSession(
+      provider,
+      { source, target, support, voiceMode: s.settings.voiceMode, api: this.api },
+      {
+        onTranscript: (t) => {
+          this.patchTurn(turn.id, { source: t.source, translation: t.translation });
+          this.queueText(active);
+        },
+        onAudio: (pcm, rate) => {
+          const now = performance.now();
+          active.firstAudioAt ??= now;
+          active.lastAudioAt = now;
+          active.audioSamples += pcm.length;
+          active.audioRate = rate;
+          if (!turn.hasAudio) this.patchTurn(turn.id, { hasAudio: true });
+          turn.hasAudio = true;
+          this.remember(turn.id, pcm, rate);
+          for (let i = 0; i < pcm.length; i += AUDIO_SLICE) {
+            const part = pcm.slice(i, i + AUDIO_SLICE);
+            this.room?.send({ t: 'audio', id: turn.id, rate, pcm: part.buffer });
+          }
+          if (listenLocally()) this.player.enqueue(pcm, rate);
+        },
+        onSpeakText: (text) => {
+          active.firstAudioAt ??= performance.now();
+          active.lastAudioAt = performance.now();
+          this.room?.send({ t: 'tts', id: turn.id, text, lang: target.tts });
+          if (listenLocally()) phoneVoice.speak(text, target.tts);
+        },
+        onError: (message) => {
+          this.patchTurn(turn.id, { error: message });
+          this.toast(message, 'error');
+          void this.stopTurn();
+        },
+        onInfo: (message) => this.toast(message),
+      },
+    );
+
+    active = {
+      turn,
+      session,
+      target,
+      started: Promise.resolve(false),
+      startedAt: performance.now(),
+      audioSamples: 0,
+      audioRate: 24000,
+      stopping: false,
+      unsubscribe: () => undefined,
+    };
+    this.active = active;
+
+    // Pre-roll: the moment just before the tap (or before voice detection) is included.
+    for (const f of this.mic.recent(trigger === 'voice' ? 700 : 300)) session.sendAudio(f.pcm);
+    active.unsubscribe = this.mic.onFrames((f) => {
+      session.sendAudio(f.pcm);
+      if (f.speech) {
+        active.firstSpeechAt ??= f.t;
+        active.lastLoudAt = f.t;
+      }
+      this.checkAutoStop(active, f.t);
+    });
+
+    active.started = session.start().then(
+      () => {
+        if (!active.stopping) {
+          this.store.set({ mic: 'live' });
+          this.patchTurn(turn.id, { status: 'live' });
+        }
+        const max = (session as { maxDurationMs?: number }).maxDurationMs ?? 15 * 60_000;
+        active.maxTimer = setTimeout(() => {
+          this.toast('Turn ended automatically (maximum length reached)');
+          void this.stopTurn();
+        }, max);
+        return true;
+      },
+      (err: unknown) => {
+        const message = err instanceof ApiError || err instanceof Error ? err.message : String(err);
+        this.failTurn(active, `${providerName}: ${message}`);
+        return false;
+      },
+    );
+  }
+
+  private checkAutoStop(a: ActiveTurn, now: number): void {
+    if (a.stopping) return;
+    const s = this.state.settings;
+    const limit = s.talkMode === 'handsfree' ? s.handsfreeSilenceSec : s.autoStopSec;
+    if (limit > 0 && a.lastLoudAt && now - a.lastLoudAt > limit * 1000) {
+      void this.stopTurn();
+      return;
+    }
+    // Hands-free false start: nothing said within 5 s.
+    if (s.talkMode === 'handsfree' && !a.lastLoudAt && now - a.startedAt > 5000) void this.stopTurn();
+  }
+
+  async stopTurn(): Promise<void> {
+    const a = this.active;
+    if (!a || a.stopping) return;
+    a.stopping = true;
+    a.stopAt = performance.now();
+    a.unsubscribe();
+    if (a.maxTimer) clearTimeout(a.maxTimer);
+    this.store.set({ mic: 'finishing' });
+    this.patchTurn(a.turn.id, { status: 'finishing' });
+    const ok = await a.started;
+    if (!ok) return; // failTurn already cleaned up
+    try {
+      await a.session.finish();
+    } catch {
+      a.session.close();
+    }
+    if (this.active !== a) return;
+    const metrics = this.metricsOf(a);
+    this.flushText(a);
+    this.patchTurn(a.turn.id, { status: 'done', metrics });
+    this.room?.send({ t: 'turn', id: a.turn.id, phase: 'end', provider: a.turn.provider, label: a.turn.label, srcLang: a.turn.srcLang, tgtLang: a.turn.tgtLang, name: a.turn.name, metrics });
+    this.active = null;
+    this.speechRun = 0;
+    this.store.set({ mic: 'idle' });
+  }
+
+  private failTurn(a: ActiveTurn, message: string): void {
+    a.stopping = true;
+    a.unsubscribe();
+    if (a.maxTimer) clearTimeout(a.maxTimer);
+    a.session.close();
+    this.patchTurn(a.turn.id, { status: 'error', error: message });
+    this.room?.send({ t: 'turn', id: a.turn.id, phase: 'end', provider: a.turn.provider, label: a.turn.label, srcLang: a.turn.srcLang, tgtLang: a.turn.tgtLang, name: a.turn.name, error: message });
+    this.toast(message, 'error');
+    if (this.active === a) this.active = null;
+    this.speechRun = 0;
+    this.store.set({ mic: 'idle' });
+  }
+
+  private metricsOf(a: ActiveTurn): TurnMetrics {
+    const m: TurnMetrics = {};
+    if (a.firstAudioAt !== undefined) m.firstAudioMs = Math.max(0, a.firstAudioAt - (a.firstSpeechAt ?? a.startedAt));
+    if (a.stopAt !== undefined) m.tailMs = a.lastAudioAt && a.lastAudioAt > a.stopAt ? a.lastAudioAt - a.stopAt : 0;
+    if (a.audioSamples) m.audioSec = a.audioSamples / a.audioRate;
+    return m;
+  }
+
+  private queueText(a: ActiveTurn): void {
+    if (a.textTimer) return;
+    a.textTimer = setTimeout(() => this.flushText(a), 120);
+  }
+
+  private flushText(a: ActiveTurn): void {
+    if (a.textTimer) clearTimeout(a.textTimer);
+    a.textTimer = undefined;
+    const t = this.state.turns.find((x) => x.id === a.turn.id);
+    if (t) this.room?.send({ t: 'text', id: t.id, source: t.source, translation: t.translation });
+  }
+
+  // ───────────────────────────── hands-free ─────────────────────────────
+
+  private onFrame(f: Frame): void {
+    const s = this.state;
+    if (s.phase !== 'live' || s.settings.talkMode !== 'handsfree' || !s.handsfreeArmed || this.active) {
+      this.speechRun = 0;
+      return;
+    }
+    // Don't trigger on the partner's translation leaking from a loudspeaker.
+    if (this.player.playing || phoneVoice.speaking) {
+      this.speechRun = 0;
+      return;
+    }
+    this.speechRun = f.speech ? this.speechRun + 1 : 0;
+    if (this.speechRun >= 3) {
+      this.speechRun = 0;
+      void this.startTurn('voice');
+    }
+  }
+
+  // ───────────────────────────── partner ─────────────────────────────
+
+  private sendHello(): void {
+    const s = this.state;
+    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, name: s.settings.name, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs });
+  }
+
+  private onPartnerGone(): void {
+    this.store.set((s) => ({
+      partnerOnline: false,
+      partnerTurnLive: false,
+      turns: s.turns.map((t) => (!t.mine && (t.status === 'live' || t.status === 'connecting' || t.status === 'finishing') ? { ...t, status: 'done' } : t)),
+    }));
+  }
+
+  private onPeer(m: PeerMessage): void {
+    switch (m.t) {
+      case 'hello': {
+        const isNew = !this.state.partner || this.state.partner.deviceId !== m.deviceId;
+        this.store.set({ partner: { name: m.name, lang: m.lang, deviceId: m.deviceId }, partnerOnline: true });
+        if (m.providerTs > this.state.providerTs) {
+          this.store.set({ provider: m.provider, providerTs: m.providerTs });
+          saveJSON(PROVIDER_KEY, { id: m.provider, ts: m.providerTs });
+        }
+        if (isNew) this.toast(`${m.name || 'Your partner'} joined (${getLanguage(m.lang).native})`);
+        break;
+      }
+      case 'profile':
+        this.store.set((s) => ({ partner: s.partner ? { ...s.partner, name: m.name, lang: m.lang } : { name: m.name, lang: m.lang, deviceId: '' } }));
+        break;
+      case 'provider':
+        if (m.ts > this.state.providerTs) {
+          this.store.set({ provider: m.id, providerTs: m.ts });
+          saveJSON(PROVIDER_KEY, { id: m.id, ts: m.ts });
+          this.toast(`Model switched to ${PROVIDERS.find((p) => p.id === m.id)?.name ?? 'connection test'}`);
+        }
+        break;
+      case 'turn':
+        if (m.phase === 'start') {
+          this.player.stop();
+          this.addTurn({
+            id: m.id,
+            mine: false,
+            name: m.name || this.state.partner?.name || 'Partner',
+            provider: m.provider,
+            label: m.label,
+            srcLang: m.srcLang,
+            tgtLang: m.tgtLang,
+            source: '',
+            translation: '',
+            status: 'live',
+            startedAt: Date.now(),
+          });
+          this.store.set({ partnerTurnLive: true });
+        } else {
+          this.patchTurn(m.id, { status: m.error ? 'error' : 'done', error: m.error, metrics: m.metrics });
+          this.store.set({ partnerTurnLive: false });
+        }
+        break;
+      case 'text':
+        this.patchTurn(m.id, { source: m.source, translation: m.translation });
+        break;
+      case 'audio': {
+        const pcm = new Int16Array(m.pcm);
+        this.player.enqueue(pcm, m.rate);
+        this.remember(m.id, pcm, m.rate);
+        const t = this.state.turns.find((x) => x.id === m.id);
+        if (t && !t.hasAudio) this.patchTurn(m.id, { hasAudio: true });
+        break;
+      }
+      case 'tts':
+        phoneVoice.speak(m.text, m.lang);
+        this.patchTurn(m.id, { phoneVoice: true });
+        break;
+      case 'chime':
+        this.playChime();
+        this.toast(`${this.state.partner?.name || 'Your partner'} sent a test sound`);
+        break;
+      default:
+        break;
+    }
+  }
+
+  sendChime(): void {
+    if (this.room?.send({ t: 'chime' })) this.toast('Test sound sent to your partner');
+    else this.toast('Your partner is not connected yet', 'error');
+  }
+
+  playChime(): void {
+    const rate = 24000;
+    const pcm = new Int16Array(rate * 0.5);
+    for (let i = 0; i < pcm.length; i++) {
+      const t = i / rate;
+      const f = t < 0.25 ? 660 : 880;
+      const env = Math.min(1, i / 400) * Math.max(0, 1 - ((t % 0.25) / 0.25) * 0.9);
+      pcm[i] = Math.sin(2 * Math.PI * f * t) * env * 9000;
+    }
+    this.player.enqueue(pcm, rate);
+  }
+
+  // ───────────────────────────── replay ─────────────────────────────
+
+  private remember(id: string, pcm: Int16Array, rate: number): void {
+    let r = this.replay.get(id);
+    if (!r) {
+      r = { rate, chunks: [], samples: 0 };
+      this.replay.set(id, r);
+      while (this.replay.size > 12) this.replay.delete(this.replay.keys().next().value as string);
+    }
+    if (r.samples > rate * 120) return; // cap 2 min per turn
+    r.chunks.push(pcm);
+    r.samples += pcm.length;
+  }
+
+  canReplay(id: string): boolean {
+    return this.replay.has(id);
+  }
+
+  replayTurn(id: string): void {
+    const r = this.replay.get(id);
+    if (!r) return;
+    void this.player.resume();
+    this.player.stop();
+    for (const c of r.chunks) this.player.enqueue(c, r.rate);
+  }
+
+  // ───────────────────────────── helpers ─────────────────────────────
+
+  private addTurn(turn: Turn): void {
+    this.store.set((s) => ({ turns: [...s.turns.slice(-60), turn] }));
+  }
+
+  private patchTurn(id: string, patch: Partial<Turn>): void {
+    this.store.set((s) => ({ turns: s.turns.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
+  }
+
+  toast(text: string, kind: 'info' | 'error' = 'info'): void {
+    const id = ++this.toastSeq;
+    this.store.set({ toast: { id, text, kind } });
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      if (this.state.toast?.id === id) this.store.set({ toast: null });
+    }, kind === 'error' ? 7000 : 3500);
+  }
+
+  dismissToast(): void {
+    this.store.set({ toast: null });
+  }
+
+  private poll(): void {
+    const playing = this.player.playing || phoneVoice.speaking;
+    if (playing !== this.state.playing) this.store.set({ playing });
+  }
+}
+
+function micErrorText(err: unknown): string {
+  const name = (err as { name?: string })?.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'Microphone access is blocked. Allow it in the browser settings, then tap the mic.';
+  if (name === 'NotFoundError') return 'No microphone found.';
+  if (!window.isSecureContext) return 'The microphone needs HTTPS.';
+  return `Microphone error: ${(err as Error)?.message ?? String(err)}`;
+}

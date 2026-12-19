@@ -322,7 +322,7 @@ try {
     check('My answer is translated into Turkish and I hear it', mine.status === 'done' && mine.hasAudio && Boolean(mine.translation), `"${mine.translation}" audio=${mine.hasAudio}`);
     const pLog = log.slice(logStart).join('\n');
     check('Practice partner hears my translated words', /gemini npc .*line=2 heard="[^"]+"/.test(pLog), (pLog.match(/gemini npc .*line=2.*/) ?? [''])[0]);
-    check('Practice partner speaks with a female Turkish voice (Kore)', /gemini tts .*voice=Kore format=audio\/l16@16000/.test(pLog));
+    check('Practice partner speaks with a female Turkish voice (Kore)', /gemini tts .*voice=Kore format=audio\/l16@24000/.test(pLog));
     check('Practice partner uses the fast model with minimal thinking', /gemini npc model=gemini-helium thinking=minimal/.test(pLog));
     check('Translations: Turkish female (Kore), English male (Charon)', /gemini token .*target=tr voice=Kore/.test(pLog) && /gemini token .*target=en voice=Charon/.test(pLog));
     await sleep(600);

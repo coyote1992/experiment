@@ -1,5 +1,5 @@
 // POST /api/npc — the AI practice partner. Writes the partner's next line (Gemini text model)
-// and speaks it (Gemini TTS), returning 16 kHz PCM that the app streams into the translator
+// and speaks it (Gemini TTS), returning PCM that the app streams into the translator
 // exactly like a real partner's voice.
 
 type Scenario = 'cafe' | 'taxi' | 'hotel' | 'chat';
@@ -65,26 +65,35 @@ interface Step {
   content?: { type?: string; text?: string; data?: string }[];
 }
 
-/** One call to the Interactions API; tries the given models in order while they don't exist. */
-async function interact(key: string, models: string[], body: (model: string) => Record<string, unknown>): Promise<Step[]> {
+type Body = (model: string) => Record<string, unknown>;
+
+/**
+ * One Interactions API call. Tries the models in order while a model doesn't exist (404), and
+ * for each model the request shapes in order while one is rejected as invalid (400).
+ */
+async function interact(key: string, models: string[], bodies: Body[], headers: Record<string, string> = {}): Promise<{ steps: Step[]; variant: number }> {
   const base = process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com';
   let lastError = 'no model available';
   for (const model of models) {
-    const res = await fetch(`${base}/v1beta/interactions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' },
-      body: JSON.stringify(body(model)),
-    });
-    const text = await res.text();
-    let data: { steps?: Step[]; error?: { message?: string } } = {};
-    try {
-      data = JSON.parse(text);
-    } catch {
-      /* not json */
+    for (let v = 0; v < bodies.length; v++) {
+      const res = await fetch(`${base}/v1beta/interactions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key, ...headers },
+        body: JSON.stringify(bodies[v](model)),
+      });
+      const text = await res.text();
+      let data: { steps?: Step[]; error?: { message?: string; details?: { fieldViolations?: { field?: string; description?: string }[] }[] } } = {};
+      try {
+        data = JSON.parse(text);
+      } catch {
+        /* not json */
+      }
+      if (res.ok) return { steps: data.steps ?? [], variant: v };
+      const fields = (data.error?.details ?? []).flatMap((d) => d.fieldViolations ?? []).map((f) => `${f.field}: ${f.description}`);
+      lastError = `${model}: ${data.error?.message || `HTTP ${res.status}`}${fields.length ? ` [${fields.join('; ')}]` : ''}`;
+      if (res.status === 404) break; // next model
+      if (res.status !== 400) throw new Error(lastError);
     }
-    if (res.ok) return data.steps ?? [];
-    lastError = `${model}: ${data.error?.message || `HTTP ${res.status}`}`;
-    if (res.status !== 404) break;
   }
   throw new Error(lastError);
 }
@@ -93,15 +102,17 @@ function outputs(steps: Step[], type: 'text' | 'audio'): { text?: string; data?:
   return steps.filter((s) => s.type === 'model_output').flatMap((s) => (s.content ?? []).filter((c) => c.type === type));
 }
 
-/** Raw 16-bit PCM from the TTS output (strips a WAV header if one came back). */
-function pcmFrom(b64: string[]): Buffer {
+/** Raw 16-bit PCM from the TTS output; a WAV header, if one came back, is stripped and its rate used. */
+function pcmFrom(b64: string[], fallbackRate: number): { pcm: Buffer; rate: number } {
+  let rate = fallbackRate;
   const parts = b64.map((d) => {
     const buf = Buffer.from(d, 'base64');
     if (buf.subarray(0, 4).toString('ascii') !== 'RIFF') return buf;
+    rate = buf.readUInt32LE(24) || rate;
     const at = buf.indexOf('data', 12, 'ascii');
     return at > 0 ? buf.subarray(at + 8) : buf.subarray(44);
   });
-  return Buffer.concat(parts);
+  return { pcm: Buffer.concat(parts), rate };
 }
 
 function clean(text: string, name: string): string {
@@ -148,13 +159,21 @@ export async function POST(request: Request): Promise<Response> {
 
   let text: string;
   try {
-    const steps = await interact(key, textModels, (model) => ({
-      model,
-      system_instruction: system,
-      input,
-      store: false,
-      generation_config: { thinking_level: model === 'gemini-helium' ? 'minimal' : 'low', max_output_tokens: 1024 },
-    }));
+    const { steps } = await interact(
+      key,
+      textModels,
+      [
+        (model) => ({
+          model,
+          system_instruction: system,
+          input,
+          store: false,
+          generation_config: { thinking_level: model === 'gemini-helium' ? 'minimal' : 'low', max_output_tokens: 1024 },
+        }),
+        (model) => ({ model, system_instruction: system, input }),
+      ],
+      { 'Api-Revision': '2026-05-20' },
+    );
     text = clean(
       outputs(steps, 'text')
         .map((c) => c.text ?? '')
@@ -167,25 +186,30 @@ export async function POST(request: Request): Promise<Response> {
   if (!text) return json({ error: 'The practice partner had nothing to say — try again' }, 502);
 
   let pcm: Buffer;
+  let rate = 24000;
   try {
-    const steps = await interact(key, ttsModels, (model) => ({
-      model,
-      input: [
-        {
-          type: 'user_input',
-          content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style: 'natural, relaxed, conversational' }] }],
-        },
-      ],
-      store: false,
-      response_format: { type: 'audio', mime_type: 'audio/l16', sample_rate: 16000 },
-      generation_config: { speech_config: [{ voice: VOICES[gender] }] },
-    }));
-    pcm = pcmFrom(outputs(steps, 'audio').map((c) => c.data ?? ''));
+    const speech = { speech_config: [{ voice: VOICES[gender] }] };
+    const { steps } = await interact(key, ttsModels, [
+      // As in Google's REST example: raw 24 kHz PCM with a speaking-style note.
+      (model) => ({
+        model,
+        input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style: 'natural, relaxed, conversational' }] }] }],
+        response_format: { type: 'audio', mime_type: 'audio/l16', sample_rate: 24000 },
+        generation_config: speech,
+      }),
+      (model) => ({ model, input: [{ type: 'user_input', content: [{ type: 'text', text }] }], response_format: { type: 'audio', mime_type: 'audio/l16' }, generation_config: speech }),
+      // Plainest form: WAV back.
+      (model) => ({ model, input: text, response_format: { type: 'audio' }, generation_config: speech }),
+    ]);
+    ({ pcm, rate } = pcmFrom(
+      outputs(steps, 'audio').map((c) => c.data ?? ''),
+      24000,
+    ));
   } catch (err) {
     return json({ error: `Could not voice the reply (${(err as Error).message})`, text }, 502);
   }
   if (pcm.length % 2) pcm = pcm.subarray(0, pcm.length - 1);
   if (pcm.length < 3200) return json({ error: 'The practice partner’s voice came back empty — try again', text }, 502);
 
-  return json({ text, audio: pcm.toString('base64'), rate: 16000 });
+  return json({ text, audio: pcm.toString('base64'), rate });
 }

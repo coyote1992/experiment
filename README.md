@@ -79,4 +79,4 @@ The microphone needs HTTPS (or localhost). To test on a real phone, use the Verc
   - `qwen-token` creates a temporary API key.
   - `palabra-session` creates a single-use streaming session.
   - `qwen` is a WebSocket proxy, a fallback for networks or browsers where the direct Qwen connection fails.
-  - `npc` writes and voices the AI practice partner's next line (Gemini Interactions API: text, then TTS as 16 kHz PCM).
+  - `npc` writes and voices the AI practice partner's next line (Gemini Interactions API: text, then TTS as raw PCM).

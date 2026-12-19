@@ -122,13 +122,16 @@ export class GeminiSession extends TranslationSession {
     this.finishing = true;
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) return this.close();
-    // Flush the current utterance, then wait until the model has gone quiet. The last words
-    // reach the model's transcript ~0.5 s after they are spoken and its speech ~1 s later; each
-    // of those steps counts as content, so a 1.5 s lull after the stream ends means it is done.
-    ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+    // The model only moves on while audio keeps arriving: after the last word it needs to hear a
+    // pause, or that word is never translated. So keep streaming silence in real time, as if the
+    // speaker paused, until the model has gone quiet. The last words reach its transcript ~0.5 s
+    // after they are spoken and its speech ~1 s later; each counts as content, so a 1.5 s lull
+    // means it is done.
+    const silence = JSON.stringify({ realtimeInput: { audio: { data: int16ToBase64(new Int16Array(1600)), mimeType: 'audio/pcm;rate=16000' } } });
     const started = performance.now();
     await new Promise<void>((resolve) => {
       const tick = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(silence);
         const now = performance.now();
         const idle = now - Math.max(this.lastContentAt, started);
         const total = now - started;
@@ -143,6 +146,7 @@ export class GeminiSession extends TranslationSession {
         }
       }, 100);
     });
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
     this.close();
   }
 

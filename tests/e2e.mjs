@@ -182,6 +182,7 @@ try {
   // ── Gemini (mock) — HU speaker → EN listener. The mock streams silent filler until the session
   // closes, like the real model, so the turn must end on content, not on the 12 s safety limit.
   const gem = await runProvider('gemini', 'hello', { maxFinishMs: 4500 });
+  check('gemini: the last words arrive (the model hears a pause before the session ends)', gem.turnB.translation.endsWith('world.'), gem.turnB.translation);
   check('gemini: silent filler is not forwarded (1.5 s of speech in a ~6 s session)', gem.turnA.metrics?.audioSec < 2, `audioSec=${gem.turnA.metrics?.audioSec}`);
   await B.screenshot({ path: path.join(OUT, '3-listener-gemini.png') });
   await A.screenshot({ path: path.join(OUT, '4-speaker-gemini.png') });

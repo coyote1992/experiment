@@ -51,6 +51,14 @@ export class Transcript {
     if (s.srcFinal && !final) return;
     s.src = text;
     s.srcFinal = final;
+    if (final) {
+      // A confirmed sentence can arrive under a new id (e.g. after sentence splitting); drafts
+      // that started before it are covered by it, so drop them instead of showing text twice.
+      for (const [otherId, other] of this.segs) {
+        if (otherId === id) break;
+        if (!other.srcFinal) other.src = '';
+      }
+    }
   }
 
   appendSource(id: string, delta: string): void {

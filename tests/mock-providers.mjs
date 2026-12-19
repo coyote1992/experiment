@@ -71,6 +71,8 @@ export function startGemini(port) {
   wss.on('connection', (ws, req) => {
     note(`gemini ws ${req.url.split('?')[0].split('.').pop()} token=${new URL(req.url, 'http://x').searchParams.get('access_token')}`);
     let audioChunks = 0;
+    let quiet = 0;
+    let pending = false;
     const sendBin = (obj) => ws.readyState === 1 && ws.send(Buffer.from(JSON.stringify(obj))); // Gemini sends binary frames
     // Like the real model: a 250 ms chunk every 250 ms for as long as the session is open — faint
     // noise when there is nothing to say — and never a turnComplete.
@@ -88,6 +90,22 @@ export function startGemini(port) {
         sendBin({ setupComplete: {} });
         fillerTimer = setInterval(() => sendBin({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: filler() } }] } } }), 250);
       } else if (msg.realtimeInput?.audio) {
+        // Like the real model: speech moves it along; the last words come out after a pause.
+        const pcm = Buffer.from(msg.realtimeInput.audio.data, 'base64');
+        let loud = false;
+        for (let i = 0; i < pcm.length; i += 2) if (Math.abs(pcm.readInt16LE(i)) > 64) { loud = true; break; }
+        if (!loud) {
+          quiet++;
+          if (quiet === 5 && pending) {
+            pending = false;
+            note(`gemini flushed the last words after ${audioChunks} chunks + a pause`);
+            sendBin({ serverContent: { outputTranscription: { text: 'world.' } } });
+            sendBin({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: sine(2400, 24000, 660).toString('base64') } }] } } });
+          }
+          return;
+        }
+        quiet = 0;
+        pending = true;
         audioChunks++;
         if (audioChunks % 5 === 0) {
           sendBin({ serverContent: { inputTranscription: { text: 'szia ' } } });
@@ -96,10 +114,6 @@ export function startGemini(port) {
         }
       } else if (msg.realtimeInput?.audioStreamEnd) {
         note(`gemini audioStreamEnd after ${audioChunks} chunks`);
-        setTimeout(() => {
-          sendBin({ serverContent: { outputTranscription: { text: 'world.' } } });
-          sendBin({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: sine(2400, 24000, 660).toString('base64') } }] } } });
-        }, 600);
       }
     });
   });

@@ -160,10 +160,13 @@ try {
     await waitFor(B, (s) => s.provider === id, 5000, `B synced provider ${id}`);
     const before = (await state(B)).turns.length;
     await speakTurn(A, opts.ms ?? 3200);
+    const stoppedAt = Date.now();
     const sB = await waitFor(B, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, `${id} turn done on B`);
     const turnB = sB.turns[sB.turns.length - 1];
-    const sA = await waitFor(A, (s) => s.mic === 'idle', 10000, 'A idle');
+    const sA = await waitFor(A, (s) => s.mic === 'idle', 15000, 'A idle');
+    const finishMs = Date.now() - stoppedAt;
     const turnA = sA.turns[sA.turns.length - 1];
+    if (opts.maxFinishMs) check(`${id}: turn closes soon after the speaker stops (${finishMs} ms)`, finishMs < opts.maxFinishMs, `limit ${opts.maxFinishMs} ms`);
     const ok = turnB.status === 'done' && turnB.translation.includes(expectText) && (opts.textOnly ? turnB.phoneVoice : turnB.hasAudio);
     check(
       `${id}: A speaks → B receives translation ${opts.textOnly ? '(text + phone voice)' : '+ audio'}`,
@@ -176,8 +179,10 @@ try {
   // ── Connection test mode (no AI): audio relay only
   await runProvider('echo', 'test audio', { ms: 2000 });
 
-  // ── Gemini (mock) — HU speaker → EN listener
-  await runProvider('gemini', 'hello');
+  // ── Gemini (mock) — HU speaker → EN listener. The mock streams silent filler until the session
+  // closes, like the real model, so the turn must end on content, not on the 12 s safety limit.
+  const gem = await runProvider('gemini', 'hello', { maxFinishMs: 4500 });
+  check('gemini: silent filler is not forwarded (1.5 s of speech in a ~6 s session)', gem.turnA.metrics?.audioSec < 2, `audioSec=${gem.turnA.metrics?.audioSec}`);
   await B.screenshot({ path: path.join(OUT, '3-listener-gemini.png') });
   await A.screenshot({ path: path.join(OUT, '4-speaker-gemini.png') });
 
@@ -258,6 +263,29 @@ try {
   await sleep(400);
   await A.screenshot({ path: path.join(OUT, '7-settings.png') });
   await A.keyboard.press('Escape');
+
+  // ── A model with no API key is hidden, and a remembered choice of it falls back to one that works
+  {
+    const ctx = await browser.newContext(phone);
+    await ctx.addInitScript(() => localStorage.setItem('tolmacs.provider', JSON.stringify({ id: 'qwen', ts: Date.now() })));
+    await ctx.route('**/api/config', async (route) => {
+      const res = await route.fetch();
+      const cfg = await res.json();
+      cfg.providers.qwen = false;
+      await route.fulfill({ response: res, json: cfg });
+    });
+    const D = await ctx.newPage();
+    await D.goto(`http://127.0.0.1:${PORT}/?code=letmein`);
+    await D.waitForSelector('button.btn-xl');
+    await D.click('button.btn-xl');
+    await D.waitForSelector('.seg[role="radiogroup"]');
+    const models = await D.locator('[aria-label="Translation model"] button').allInnerTexts();
+    const provider = await D.evaluate(() => window.tolmacs.state.provider);
+    check('Model without a key is hidden from the switch', models.length === 2 && !models.some((m) => /qwen/i.test(m)), models.join(' | '));
+    check('A remembered keyless model falls back to a working one', provider === 'gemini', provider);
+    await D.screenshot({ path: path.join(OUT, '9-two-models.png') });
+    await ctx.close();
+  }
 
   // ── Wide screen layout
   await A.setViewportSize({ width: 1200, height: 800 });

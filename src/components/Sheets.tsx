@@ -169,7 +169,7 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
           })}
           {cfg && !(cfg.providers.gemini && cfg.providers.qwen && cfg.providers.palabra) ? (
             <small>
-              {T('Add the missing API keys in Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, QWEN_API_KEY, PALABRA_API_KEY), then redeploy.')}
+              {T('Models without a key are hidden from the model switch. To add one: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, QWEN_API_KEY, PALABRA_API_KEY), then redeploy.')}
             </small>
           ) : null}
         </div>

@@ -7,7 +7,10 @@ import type { PeerMessage, TurnMetrics } from './protocol';
 import { createSession, type TranslationSession } from './providers';
 import { peerOptions, Room, type LinkStatus } from './room';
 import { Store } from './store';
-import { loadJSON, saveJSON, uid } from './util';
+import { loadJSON, saveJSON, sleep, uid } from './util';
+
+/** Push-to-talk: how long the mic keeps listening after the button is let go. */
+const RELEASE_TAIL_MS = 350;
 
 export type MicPhase = 'idle' | 'connecting' | 'live' | 'finishing';
 
@@ -164,10 +167,21 @@ export class Conversation {
 
   // ───────────────────────────── setup ─────────────────────────────
 
+  /** A model can be used if the server has its key (before the config loads, assume yes). */
+  isUsable(id: ProviderId): boolean {
+    const cfg = this.state.config;
+    return id === 'echo' || !cfg || Boolean(cfg.providers[id]);
+  }
+
   async loadConfig(): Promise<void> {
     try {
       const config = await this.api.config();
       this.store.set({ config, configError: null });
+      // A remembered choice whose key has since gone (or never came) falls back to one that works.
+      if (!this.isUsable(this.state.provider)) {
+        const fallback = PROVIDERS.find((p) => config.providers[p.id as 'gemini' | 'qwen' | 'palabra']);
+        if (fallback) this.store.set({ provider: fallback.id });
+      }
     } catch (err) {
       this.store.set({ configError: (err as Error).message });
     }
@@ -297,9 +311,9 @@ export class Conversation {
   micUp(): void {
     if (this.micStopOnUp) {
       this.micStopOnUp = false;
-      void this.stopTurn();
+      void this.stopTurn(RELEASE_TAIL_MS);
     } else if (this.micStartedByPress && performance.now() - this.micDownAt > 600) {
-      void this.stopTurn();
+      void this.stopTurn(RELEASE_TAIL_MS);
     }
     this.micStartedByPress = false;
   }
@@ -445,15 +459,17 @@ export class Conversation {
     if (s.talkMode === 'handsfree' && !a.lastLoudAt && now - a.startedAt > 5000) void this.stopTurn();
   }
 
-  async stopTurn(): Promise<void> {
+  /** `tailMs`: keep feeding the microphone this long first (a tap often lands on the last syllable). */
+  async stopTurn(tailMs = 0): Promise<void> {
     const a = this.active;
     if (!a || a.stopping) return;
     a.stopping = true;
     a.stopAt = performance.now();
-    a.unsubscribe();
     if (a.maxTimer) clearTimeout(a.maxTimer);
     this.store.set({ mic: 'finishing' });
     this.patchTurn(a.turn.id, { status: 'finishing' });
+    if (tailMs > 0) await sleep(tailMs);
+    a.unsubscribe();
     const ok = await a.started;
     if (!ok) return; // failTurn already cleaned up
     try {
@@ -544,7 +560,7 @@ export class Conversation {
       case 'hello': {
         const isNew = !this.state.partner || this.state.partner.deviceId !== m.deviceId;
         this.store.set({ partner: { name: m.name, lang: m.lang, deviceId: m.deviceId }, partnerOnline: true });
-        if (m.providerTs > this.state.providerTs) {
+        if (m.providerTs > this.state.providerTs && this.isUsable(m.provider)) {
           this.store.set({ provider: m.provider, providerTs: m.providerTs });
           saveJSON(PROVIDER_KEY, { id: m.provider, ts: m.providerTs });
         }
@@ -555,7 +571,7 @@ export class Conversation {
         this.store.set((s) => ({ partner: s.partner ? { ...s.partner, name: m.name, lang: m.lang } : { name: m.name, lang: m.lang, deviceId: '' } }));
         break;
       case 'provider':
-        if (m.ts > this.state.providerTs) {
+        if (m.ts > this.state.providerTs && this.isUsable(m.id)) {
           this.store.set({ provider: m.id, providerTs: m.ts });
           saveJSON(PROVIDER_KEY, { id: m.id, ts: m.ts });
           this.toast(this.tr('Model switched to {name}', { name: PROVIDERS.find((p) => p.id === m.id)?.name ?? this.tr('connection test') }));

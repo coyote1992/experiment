@@ -152,8 +152,8 @@ const TR: Record<string, string> = {
     'Delta2, Palabra’nın en yeni modeli ama yalnızca EN, DE, ES, FR, IT, NL, PT, RU dillerini destekler (Türkçe ve Macarca yok).',
   ready: 'hazır',
   'no key': 'anahtar yok',
-  'Add the missing API keys in Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, QWEN_API_KEY, PALABRA_API_KEY), then redeploy.':
-    'Eksik API anahtarlarını Vercel → Project → Settings → Environment Variables bölümüne ekleyin (GEMINI_API_KEY, QWEN_API_KEY, PALABRA_API_KEY), sonra yeniden yayınlayın (Redeploy).',
+  'Models without a key are hidden from the model switch. To add one: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, QWEN_API_KEY, PALABRA_API_KEY), then redeploy.':
+    'Anahtarı olmayan modeller model seçicide gösterilmez. Eklemek için: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, QWEN_API_KEY, PALABRA_API_KEY), sonra yeniden yayınlayın (Redeploy).',
   Connection: 'Bağlantı',
   'Phone link': 'Telefon bağlantısı',
   'Send test sound': 'Test sesi gönder',

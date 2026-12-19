@@ -37,7 +37,7 @@ Each model session opens only for your turn, so you pay only for the seconds you
 | `PALABRA_API_KEY` | <https://platform.palabra.ai>, under API keys. |
 | `ACCESS_CODE` | Optional. When set, visitors need this code. The invite link and QR code carry it automatically. |
 
-After adding or changing variables, **redeploy** (Deployments → ⋯ → Redeploy). A model without a key shows "not configured" in Settings.
+After adding or changing variables, **redeploy** (Deployments → ⋯ → Redeploy). A model without a key is left out of the model switch (Settings shows it as "no key") and appears as soon as its key is added; you can run with just one or two of the three.
 
 ### 2. Credits
 

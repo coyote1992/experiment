@@ -54,12 +54,22 @@ export function startGemini(port) {
   wss.on('connection', (ws, req) => {
     note(`gemini ws ${req.url.split('?')[0].split('.').pop()} token=${new URL(req.url, 'http://x').searchParams.get('access_token')}`);
     let audioChunks = 0;
-    const sendBin = (obj) => ws.send(Buffer.from(JSON.stringify(obj))); // Gemini sends binary frames
+    const sendBin = (obj) => ws.readyState === 1 && ws.send(Buffer.from(JSON.stringify(obj))); // Gemini sends binary frames
+    // Like the real model: a 250 ms chunk every 250 ms for as long as the session is open — faint
+    // noise when there is nothing to say — and never a turnComplete.
+    const filler = () => {
+      const b = Buffer.alloc(6000 * 2);
+      for (let i = 0; i < 6000; i++) b.writeInt16LE(Math.round((Math.random() - 0.5) * 100), i * 2);
+      return b.toString('base64');
+    };
+    let fillerTimer = null;
+    ws.on('close', () => clearInterval(fillerTimer));
     ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString());
       if (msg.setup) {
         note(`gemini setup model=${msg.setup.model}`);
         sendBin({ setupComplete: {} });
+        fillerTimer = setInterval(() => sendBin({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: filler() } }] } } }), 250);
       } else if (msg.realtimeInput?.audio) {
         audioChunks++;
         if (audioChunks % 5 === 0) {
@@ -72,8 +82,6 @@ export function startGemini(port) {
         setTimeout(() => {
           sendBin({ serverContent: { outputTranscription: { text: 'world.' } } });
           sendBin({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: sine(2400, 24000, 660).toString('base64') } }] } } });
-          sendBin({ serverContent: { generationComplete: true } });
-          sendBin({ serverContent: { turnComplete: true } });
         }, 600);
       }
     });

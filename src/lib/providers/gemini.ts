@@ -23,17 +23,37 @@ interface GeminiMessage {
   error?: { message?: string };
 }
 
+/** Loudest sample in a chunk. */
+function peakOf(pcm: Int16Array): number {
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+    if (v > peak) peak = v;
+  }
+  return peak;
+}
+
+/** Gemini's idle filler peaks below ~100; the quietest edge of real speech is well above this. */
+const SILENT_PEAK = 250;
+/** After the speaker stops: how long the model must stay quiet before the turn is over. */
+const QUIET_AFTER_END_MS = 1500;
+
 /**
  * Gemini 4 Live Translate over the Live API (WebSocket, BidiGenerateContentConstrained).
  * One session translates one direction: audio in (16 kHz PCM, any language, auto-detected) →
  * translated speech out (24 kHz PCM) + both transcripts. It translates continuously while you
  * speak; with no speechConfig it mirrors the speaker's own voice.
+ *
+ * The model streams audio in real time for as long as the session is open, sending silent
+ * 250 ms chunks whenever it has nothing to say, and it never sends turnComplete. So "has it
+ * finished?" is judged by the last real content (speech or transcript text), and silent chunks
+ * are not forwarded at all.
  */
 export class GeminiSession extends TranslationSession {
   private ws: WebSocket | null = null;
-  private lastMessageAt = 0;
-  private lastWasTurnComplete = true;
+  private lastContentAt = 0;
   private gotAnyContent = false;
+  private turnCompleteAt = 0;
 
   async start(): Promise<void> {
     const voice = this.opts.voiceMode === 'clone' ? null : 'Kore';
@@ -60,7 +80,7 @@ export class GeminiSession extends TranslationSession {
   }
 
   private onMessage(msg: GeminiMessage): void {
-    this.lastMessageAt = performance.now();
+    const now = performance.now();
     if (msg.error?.message) this.events.onError(`Gemini: ${msg.error.message}`);
     const sc = msg.serverContent;
     if (!sc) return;
@@ -77,15 +97,18 @@ export class GeminiSession extends TranslationSession {
       const data = part.inlineData?.data;
       if (!data) continue;
       const rate = Number(/rate=(\d+)/.exec(part.inlineData?.mimeType ?? '')?.[1] ?? 24000);
+      const pcm = base64ToInt16(data);
+      if (peakOf(pcm) < SILENT_PEAK) continue; // idle filler: nothing to play, not a sign of life
       this.gotAnyContent = true;
-      this.events.onAudio(base64ToInt16(data), rate);
+      this.lastContentAt = now;
+      this.events.onAudio(pcm, rate);
     }
     if (textChanged) {
       this.gotAnyContent = true;
+      this.lastContentAt = now;
       this.emitTranscript();
     }
-    if (sc.turnComplete) this.lastWasTurnComplete = true;
-    else if (sc.modelTurn || sc.inputTranscription || sc.outputTranscription) this.lastWasTurnComplete = false;
+    if (sc.turnComplete && this.finishing) this.turnCompleteAt = now;
   }
 
   protected pushAudio(pcm: Int16Array): void {
@@ -98,23 +121,21 @@ export class GeminiSession extends TranslationSession {
     this.finishing = true;
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) return this.close();
-    // Flush the current utterance, then wait until the model has gone quiet.
+    // Flush the current utterance, then wait until the model has gone quiet. The last words
+    // reach the model's transcript ~0.5 s after they are spoken and its speech ~1 s later; each
+    // of those steps counts as content, so a 1.5 s lull after the stream ends means it is done.
     ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
     const started = performance.now();
-    this.lastMessageAt = Math.max(this.lastMessageAt, started);
     await new Promise<void>((resolve) => {
       const tick = setInterval(() => {
         const now = performance.now();
-        const idle = now - this.lastMessageAt;
+        const idle = now - Math.max(this.lastContentAt, started);
         const total = now - started;
         const done =
           this.closed ||
           total > 12000 ||
-          // The last sentence may still be in flight even if the previous one completed,
-          // so always give the model a moment after the stream ends.
-          (this.lastWasTurnComplete && idle > 1200 && total > 2500) ||
-          (!this.gotAnyContent && total > 3500) ||
-          idle > 4500;
+          (this.turnCompleteAt > 0 && now - this.turnCompleteAt > 300) ||
+          (this.gotAnyContent ? idle > QUIET_AFTER_END_MS : total > 3000);
         if (done) {
           clearInterval(tick);
           resolve();

@@ -44,11 +44,14 @@ export function Live({ conv }: { conv: Conversation }) {
   const partnerTurns = s.turns.filter((t) => !t.mine);
   const partnerSpeaking = s.partnerTurnLive || s.playing;
 
-  const providerOptions = PROVIDERS.map((p) => ({
+  // Models without an API key on the server are left out until one is added (if none has a key,
+  // all are shown, flagged, so the switch isn't empty).
+  const anyUsable = PROVIDERS.some((p) => conv.isUsable(p.id));
+  const providerOptions = PROVIDERS.filter((p) => !anyUsable || conv.isUsable(p.id) || p.id === s.provider).map((p) => ({
     value: p.id as ProviderId,
     label: p.name,
-    dot: Boolean(s.config && !s.config.providers[p.id as 'gemini' | 'qwen' | 'palabra']),
-    title: s.config && !s.config.providers[p.id as 'gemini' | 'qwen' | 'palabra'] ? T('{model} — API key not set yet', { model: p.model }) : p.model,
+    dot: !conv.isUsable(p.id),
+    title: conv.isUsable(p.id) ? p.model : T('{model} — API key not set yet', { model: p.model }),
   }));
   if (s.provider === 'echo') providerOptions.push({ value: 'echo', label: T('Test'), dot: false, title: T('Connection test (no AI)') });
 

@@ -155,10 +155,27 @@ try {
     await speaker.mouse.up(); // tap again = stop
   }
 
+  // On the listener's phone: ms from the first translated sound arriving to the first sound playing.
+  const watchPlayback = (p) => p.evaluate(() => {
+    const c = window.tolmacs;
+    const n = c.state.turns.length;
+    const w = (window.__pb = { audioAt: null, playAt: null });
+    const id = setInterval(() => {
+      const t = c.state.turns[c.state.turns.length - 1];
+      const now = performance.now();
+      if (w.audioAt === null && c.state.turns.length > n && t.hasAudio) w.audioAt = now;
+      if (w.playAt === null && w.audioAt !== null && c.player.playing) w.playAt = now;
+      if (w.playAt !== null) clearInterval(id);
+    }, 25);
+    setTimeout(() => clearInterval(id), 30000);
+  });
+  const readPlayback = (p) => p.evaluate(() => (window.__pb.audioAt !== null && window.__pb.playAt !== null ? Math.round(window.__pb.playAt - window.__pb.audioAt) : null));
+
   async function runProvider(id, expectText, opts = {}) {
     await A.evaluate((id) => window.tolmacs.setProvider(id), id);
     await waitFor(B, (s) => s.provider === id, 5000, `B synced provider ${id}`);
     const before = (await state(B)).turns.length;
+    await watchPlayback(B);
     await speakTurn(A, opts.ms ?? 3200);
     const stoppedAt = Date.now();
     const sB = await waitFor(B, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, `${id} turn done on B`);
@@ -173,7 +190,7 @@ try {
       ok,
       `B: "${turnB.translation}" / src "${turnB.source}" audio=${turnB.hasAudio} phoneVoice=${turnB.phoneVoice} label=${turnB.label} metrics=${JSON.stringify(turnA.metrics)} err=${turnB.error ?? turnA.error ?? ''}`,
     );
-    return { turnA, turnB };
+    return { turnA, turnB, playDelay: await readPlayback(B) };
   }
 
   // ── Connection test mode (no AI): audio relay only
@@ -184,12 +201,14 @@ try {
   const gem = await runProvider('gemini', 'hello', { maxFinishMs: 4500 });
   check('gemini: the last words arrive (the model hears a pause before the session ends)', gem.turnB.translation.endsWith('world.'), gem.turnB.translation);
   check('gemini: silent filler is not forwarded (1.5 s of speech in a ~6 s session)', gem.turnA.metrics?.audioSec < 2, `audioSec=${gem.turnA.metrics?.audioSec}`);
+  check('gemini: the listener gathers ~1.5 s of its bursts before playing (smooth)', gem.playDelay >= 1200 && gem.playDelay <= 2200, `first sound played ${gem.playDelay} ms after it arrived`);
   await B.screenshot({ path: path.join(OUT, '3-listener-gemini.png') });
   await A.screenshot({ path: path.join(OUT, '4-speaker-gemini.png') });
 
   // ── Palabra (mock): hu→en is not Delta2 → standard
   const pal = await runProvider('palabra', 'Hi, how are you?');
   check('Palabra picks the standard model for Hungarian', pal.turnB.label === 'Palabra · Standard', pal.turnB.label);
+  check('Palabra plays live on the listener phone (no smoothing)', pal.playDelay !== null && pal.playDelay < 500, `first sound played ${pal.playDelay} ms after it arrived`);
 
   // ── Qwen direct (temp key) HU→EN with audio
   await runProvider('qwen', 'Good day.');

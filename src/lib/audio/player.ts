@@ -97,6 +97,51 @@ export class PcmPlayer {
   }
 }
 
+/**
+ * Gemini speaks in bursts: a phrase, then a pause while it waits for more of the speaker's words.
+ * Played the moment they arrive, the phrases come out choppy. This holds the sound back until there
+ * is `ms` of it, or the first part has waited `ms`, so the bursts join into fluent speech. When the
+ * queue runs dry mid-turn it gathers again the same way.
+ */
+export class SmoothFeed {
+  private held: { pcm: Int16Array; rate: number }[] = [];
+  private heldSec = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    private player: PcmPlayer,
+    private ms: number,
+  ) {}
+
+  push(pcm: Int16Array, rate: number): void {
+    // Still playing: keep it flowing.
+    if (!this.held.length && this.player.playing) {
+      this.player.enqueue(pcm, rate);
+      return;
+    }
+    this.held.push({ pcm, rate });
+    this.heldSec += pcm.length / rate;
+    if (this.heldSec * 1000 >= this.ms) this.flush();
+    else this.timer ??= setTimeout(() => this.flush(), this.ms);
+  }
+
+  /** Play whatever is held now (the turn is over, or it has waited long enough). */
+  flush(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    for (const h of this.held) this.player.enqueue(h.pcm, h.rate);
+    this.held = [];
+    this.heldSec = 0;
+  }
+
+  drop(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    this.held = [];
+    this.heldSec = 0;
+  }
+}
+
 /** Phone's built-in speech synthesis — used when a model gives text only (e.g. Qwen → Hungarian). */
 export const phoneVoice = {
   available(): boolean {

@@ -1,6 +1,6 @@
 import { ApiClient, ApiError, type ServerConfig } from './api';
 import { MicCapture, type Frame } from './audio/capture';
-import { PcmPlayer, phoneVoice } from './audio/player';
+import { PcmPlayer, phoneVoice, SmoothFeed } from './audio/player';
 import { defaultPartnerLanguage, getLanguage, guessLanguage, pairSupport, PROVIDERS, voiceFor, type Language, type PalabraModelPref, type ProviderId, type VoiceChoice } from './languages';
 import { langName, t, uiFor, type Ui } from './i18n';
 import type { PeerMessage, TurnMetrics, Voices } from './protocol';
@@ -12,6 +12,8 @@ import { base64ToInt16, loadJSON, saveJSON, sleep, uid } from './util';
 
 /** Push-to-talk: how long the mic keeps listening after the button is let go. */
 const RELEASE_TAIL_MS = 350;
+/** Gemini on two phones: gather this much translated sound before playing, so its bursts join up. */
+const SMOOTH_MS = 1500;
 
 export type MicPhase = 'idle' | 'connecting' | 'live' | 'finishing';
 
@@ -176,6 +178,8 @@ export class Conversation {
   private practiceRun = 0;
   private practiceHistory: { who: 'npc' | 'user'; text: string }[] = [];
   private practiceSession: TranslationSession | null = null;
+  /** Per turn: Gemini's translated sound, gathered so it plays smoothly (see SmoothFeed). */
+  private smooth = new Map<string, SmoothFeed>();
   readonly deviceId = deviceId();
 
   constructor(room: string) {
@@ -290,6 +294,7 @@ export class Conversation {
     }
     this.updateSettings({ mode });
     if (this.state.phase !== 'live') return;
+    this.dropSmooth();
     this.player.stop();
     phoneVoice.cancel();
     if (mode === 'one') {
@@ -511,7 +516,7 @@ export class Conversation {
             const part = pcm.slice(i, i + AUDIO_SLICE);
             this.room?.send({ t: 'audio', id: turn.id, rate, pcm: part.buffer });
           }
-          play(() => this.player.enqueue(pcm, rate));
+          play(() => this.playTranslation(turn.id, provider, pcm, rate));
         },
         onSpeakText: (text) => {
           active.firstAudioAt ??= performance.now();
@@ -608,6 +613,7 @@ export class Conversation {
     }
     if (this.active !== a) return;
     const metrics = this.metricsOf(a);
+    this.endSmooth(a.turn.id);
     this.flushText(a);
     this.patchTurn(a.turn.id, { status: 'done', metrics });
     this.room?.send({ t: 'turn', id: a.turn.id, phase: 'end', provider: a.turn.provider, label: a.turn.label, srcLang: a.turn.srcLang, tgtLang: a.turn.tgtLang, name: a.turn.name, metrics });
@@ -643,6 +649,7 @@ export class Conversation {
     a.stopping = true;
     a.unsubscribe();
     this.releaseHeld(a);
+    this.endSmooth(a.turn.id);
     if (a.maxTimer) clearTimeout(a.maxTimer);
     a.session.close();
     this.patchTurn(a.turn.id, { status: 'error', error: message });
@@ -753,6 +760,7 @@ export class Conversation {
           });
           this.store.set({ partnerTurnLive: true });
         } else {
+          this.endSmooth(m.id);
           this.patchTurn(m.id, { status: m.error ? 'error' : 'done', error: m.error, metrics: m.metrics });
           this.store.set({ partnerTurnLive: false });
         }
@@ -762,9 +770,9 @@ export class Conversation {
         break;
       case 'audio': {
         const pcm = new Int16Array(m.pcm);
-        this.player.enqueue(pcm, m.rate);
-        this.remember(m.id, pcm, m.rate);
         const t = this.state.turns.find((x) => x.id === m.id);
+        this.playTranslation(m.id, t?.provider, pcm, m.rate);
+        this.remember(m.id, pcm, m.rate);
         if (t && !t.hasAudio) this.patchTurn(m.id, { hasAudio: true });
         break;
       }
@@ -828,7 +836,10 @@ export class Conversation {
     this.practiceSession?.close();
     this.practiceSession = null;
     this.practicePlayer.stop();
-    if (this.state.practice) this.player.stop();
+    if (this.state.practice) {
+      this.dropSmooth();
+      this.player.stop();
+    }
     this.store.set((s) => ({ practice: null, partnerTurnLive: false, turns: s.turns.filter((t) => !t.practice) }));
   }
 
@@ -888,6 +899,7 @@ export class Conversation {
     const end = (patch: Partial<Turn>) => {
       if (run !== this.practiceRun) return;
       this.practiceSession = null;
+      this.endSmooth(turn.id);
       this.patchTurn(turn.id, patch);
       this.store.set({ partnerTurnLive: false });
       this.patchPractice({ status: 'listening' });
@@ -917,7 +929,7 @@ export class Conversation {
           m.samples += out.length;
           m.rate = rate;
           this.remember(turn.id, out, rate);
-          this.player.enqueue(out, rate);
+          this.playTranslation(turn.id, provider, out, rate);
         },
         onSpeakText: (text) => {
           if (run !== this.practiceRun) return;
@@ -978,6 +990,36 @@ export class Conversation {
     if (m.first) metrics.firstAudioMs = m.first - m.start;
     if (m.samples) metrics.audioSec = m.samples / m.rate;
     end({ status: 'done', metrics });
+  }
+
+  // ───────────────────────────── playback ─────────────────────────────
+
+  /**
+   * Translated sound for the listener. Gemini (on two phones) is gathered for SMOOTH_MS first so
+   * its bursts play as fluent speech; Palabra and Qwen already speak in whole phrases and play live.
+   */
+  private playTranslation(turnId: string, provider: ProviderId | undefined, pcm: Int16Array, rate: number): void {
+    if (provider !== 'gemini' || this.solo) {
+      this.player.enqueue(pcm, rate);
+      return;
+    }
+    let feed = this.smooth.get(turnId);
+    if (!feed) {
+      feed = new SmoothFeed(this.player, SMOOTH_MS);
+      this.smooth.set(turnId, feed);
+    }
+    feed.push(pcm, rate);
+  }
+
+  /** The turn is over: play whatever is still gathered. */
+  private endSmooth(turnId: string): void {
+    this.smooth.get(turnId)?.flush();
+    this.smooth.delete(turnId);
+  }
+
+  private dropSmooth(): void {
+    for (const f of this.smooth.values()) f.drop();
+    this.smooth.clear();
   }
 
   // ───────────────────────────── replay ─────────────────────────────

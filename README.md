@@ -28,7 +28,7 @@ You can pick any of the 25 languages in the list.
 
 ## How to talk
 
-- **Tap to talk** (default): tap the mic, speak, then tap again. On two phones the translation streams while you speak, so your partner hears it with a short delay. On one phone it plays as soon as you tap again.
+- **Tap to talk** (default): tap the mic, speak, then tap again. On two phones the translation streams while you speak, so your partner hears it with a short delay. With Gemini the listener's phone first gathers about 1.5 s of translation before playing (and again whenever it runs dry), because Gemini speaks in bursts and played live they sound choppy; Palabra plays live. On one phone it plays as soon as you tap again.
 - **Hold**: keep the mic pressed while you talk (push-to-talk).
 - **Hands-free** (Settings, two phones only): the app notices when you start speaking and ends the turn after a pause.
 

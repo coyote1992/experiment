@@ -7,7 +7,6 @@ import { langName, langTitle, linkLabels, t, type Ui } from '../lib/i18n';
 
 export function InviteSheet({ conv, ui, open, onClose }: { conv: Conversation; ui: Ui; open: boolean; onClose: () => void }) {
   const T = (en: string) => t(ui, en);
-  const s = useStore(conv.store);
   const [copied, setCopied] = useState(false);
   const url = conv.inviteUrl();
   const copy = async () => {
@@ -30,13 +29,7 @@ export function InviteSheet({ conv, ui, open, onClose }: { conv: Conversation; u
     <Sheet open={open} onClose={onClose} ui={ui} title={T('Invite your partner')}>
       <div className="invite">
         <QR text={url} size={220} />
-        <p>
-          {T('Room')} <b>{s.room}</b>
-          {T('. Your partner scans this with the phone camera, picks their language and taps Start.')}
-        </p>
-        <div className="link-box">
-          <code>{url}</code>
-        </div>
+        <p>{T('Your partner scans this with the phone camera, picks their language and taps Start.')}</p>
         <div className="row center">
           <button type="button" className="btn" onClick={copy}>
             <Icon name="copy" size={18} /> {T(copied ? 'Copied' : 'Copy link')}
@@ -86,7 +79,7 @@ export function LanguageFields({ conv, ui, lobby }: { conv: Conversation; ui: Ui
         <span className="field-label">{T('I speak')}</span>
         <LangPicker name="lang" label={T('I speak')} ui={ui} value={s.settings.lang} onChange={(lang) => set({ lang })} />
         {lobby ? null : partner ? (
-          <small>{T('{name} speaks {lang} and picks it on their own phone.', { name: partner.name || T('Your partner'), lang: langName(getLanguage(partner.lang), ui) })}</small>
+          <small>{T('Your partner speaks {lang} and picks it on their own phone.', { lang: langName(getLanguage(partner.lang), ui) })}</small>
         ) : (
           <small>{T('Your partner picks their language on their own phone.')}</small>
         )}
@@ -114,7 +107,6 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const s = useStore(conv.store);
   const set = conv.updateSettings.bind(conv);
-  const [code, setCode] = useState(conv.api.accessCode);
   const cfg = s.config;
   const solo = s.settings.mode === 'one';
   // The two people of this conversation, by the language they speak: me and the other side.
@@ -153,16 +145,6 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
           <span className="row-btn-go">{T('Change')}</span>
         </button>
       </section>
-
-      {solo ? null : (
-        <section className="group">
-          <h3>{T('You')}</h3>
-          <div className="field">
-            <label htmlFor="s-name">{T('Name')}</label>
-            <input id="s-name" className="input" value={s.settings.name} maxLength={24} onChange={(e) => set({ name: e.target.value })} />
-          </div>
-        </section>
-      )}
 
       <section className="group">
         <h3>{T('Talking')}</h3>
@@ -245,23 +227,6 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
           </button>
         </div>
         <small>{T(solo ? 'Test mode plays your voice back untranslated — handy to check the sound without using credits.' : 'Test mode sends your voice untranslated to the other phone — handy to check headphones and the link without using credits.')}</small>
-        {cfg?.access.required ? (
-          <form
-            className="field"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void conv.submitAccessCode(code);
-            }}
-          >
-            <label htmlFor="s-code">{T('Access code')}</label>
-            <div className="row">
-              <input id="s-code" className="input" value={code} onChange={(e) => setCode(e.target.value)} />
-              <button className="btn btn-sm" type="submit">
-                {T('Save')}
-              </button>
-            </div>
-          </form>
-        ) : null}
       </section>
     </Sheet>
   );

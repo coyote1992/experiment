@@ -26,61 +26,19 @@ const S: Record<string, [string, string, string]> = {
   // Lobby
   'Live interpreter for two phones': ['İki telefon için canlı tercüman', 'Élő tolmács két telefonra', 'Interprete dal vivo per due telefoni'],
   'Live interpreter on one phone': ['Tek telefonda canlı tercüman', 'Élő tolmács egy telefonon', 'Interprete dal vivo su un telefono'],
-  'Both of you open this page (scan the QR code on the next screen).': [
-    'İkiniz de bu sayfayı açın (sonraki ekrandaki QR kodunu okutun).',
-    'Mindketten nyissátok meg ezt az oldalt (a következő képernyő QR-kódjával).',
-    'Aprite entrambi questa pagina (con il codice QR della schermata successiva).',
-  ],
-  'Put on headphones and pick your own language.': ['Kulaklığını tak ve kendi dilini seç.', 'Tedd fel a fülhallgatót, és válaszd ki a saját nyelvedet.', 'Metti gli auricolari e scegli la tua lingua.'],
-  'Tap Talk, speak, tap again — your partner hears you in their language.': [
-    'Konuş’a dokun, konuş, tekrar dokun — karşındaki seni kendi dilinde duyar.',
-    'Koppints a Beszélj gombra, beszélj, koppints újra — a partnered a saját nyelvén hall.',
-    'Tocca Parla, parla, tocca di nuovo — l’altra persona ti sente nella sua lingua.',
-  ],
-  'Put the phone between you, with the sound up.': ['Telefonu aranıza koyun, sesi açık olsun.', 'Tegyétek a telefont kettőtök közé, hangosra állítva.', 'Mettete il telefono tra di voi, con il volume alto.'],
-  'Tap Talk, speak, tap again — the phone says it out loud in the other language and writes it down.': [
-    'Konuş’a dokun, konuş, tekrar dokun — telefon bunu diğer dilde sesli söyler ve yazar.',
-    'Koppints a Beszélj gombra, beszélj, koppints újra — a telefon hangosan kimondja a másik nyelven, és le is írja.',
-    'Tocca Parla, parla, tocca di nuovo — il telefono lo dice ad alta voce nell’altra lingua e lo scrive.',
-  ],
-  'Then the other person taps and answers: the phone switches sides by itself.': [
-    'Sonra karşındaki dokunup cevap verir: telefon tarafı kendisi değiştirir.',
-    'Aztán a másik fél koppint és válaszol: a telefon magától vált.',
-    'Poi l’altra persona tocca e risponde: il telefono cambia lato da solo.',
-  ],
   'Access code': ['Erişim kodu', 'Belépőkód', 'Codice di accesso'],
   'Code from the app owner': ['Uygulama sahibinden aldığın kod', 'Az alkalmazás gazdájától kapott kód', 'Il codice del proprietario dell’app'],
   Unlock: ['Kilidi aç', 'Feloldás', 'Sblocca'],
   'That code is not right.': ['Bu kod doğru değil.', 'Ez a kód nem jó.', 'Questo codice non è corretto.'],
-  'This app is protected so nobody else can use its AI credits.': [
-    'Bu uygulama korumalı, böylece başkaları yapay zekâ kredilerini harcayamaz.',
-    'Az alkalmazás védett, hogy más ne használhassa el az MI-krediteket.',
-    'L’app è protetta, così nessun altro può usarne i crediti IA.',
-  ],
   'I speak': ['Konuştuğum dil', 'Az én nyelvem', 'Io parlo'],
   'The other person speaks': ['Karşımdakinin dili', 'A másik fél nyelve', 'L’altra persona parla'],
   'AI practice partner speaks': ['Yapay zekâ partnerinin dili', 'Az MI-partner nyelve', 'Il partner IA parla'],
   'More languages': ['Diğer diller', 'További nyelvek', 'Altre lingue'],
   'More languages…': ['Diğer diller…', 'További nyelvek…', 'Altre lingue…'],
   Swap: ['Yer değiştir', 'Csere', 'Scambia'],
-  'My name (optional)': ['Adım (isteğe bağlı)', 'A nevem (nem kötelező)', 'Il mio nome (facoltativo)'],
-  'e.g. Alex': ['örn. Ayşe', 'pl. Gergő', 'es. Giulia'],
   'Starting…': ['Başlatılıyor…', 'Indítás…', 'Avvio…'],
   'Start · {lang}': ['Başla · {lang}', 'Indítás · {lang}', 'Inizia · {lang}'],
-  Room: ['Oda', 'Szoba', 'Stanza'],
-  '· the microphone is only sent to the translation model while you are talking.': [
-    '· mikrofon sesi yalnızca sen konuşurken çeviri modeline gönderilir.',
-    '· a mikrofon hangja csak akkor megy a fordítómodellhez, amikor beszélsz.',
-    '· il microfono viene inviato al modello di traduzione solo mentre parli.',
-  ],
-  'The microphone is only sent to the translation model while someone is talking.': [
-    'Mikrofon sesi yalnızca biri konuşurken çeviri modeline gönderilir.',
-    'A mikrofon hangja csak akkor megy a fordítómodellhez, amikor valaki beszél.',
-    'Il microfono viene inviato al modello di traduzione solo mentre qualcuno parla.',
-  ],
   'Server not reachable: {error}': ['Sunucuya ulaşılamıyor: {error}', 'A szerver nem érhető el: {error}', 'Server non raggiungibile: {error}'],
-  'Other room code': ['Başka oda kodu', 'Másik szoba kódja', 'Codice di un’altra stanza'],
-  Join: ['Katıl', 'Belépés', 'Entra'],
 
   // Conversation screens
   'Waiting for partner': ['Karşı taraf bekleniyor', 'Partnerre vár', 'In attesa dell’altro'],
@@ -88,7 +46,6 @@ const S: Record<string, [string, string, string]> = {
   Connected: ['Bağlandı', 'Kapcsolódva', 'Connesso'],
   'Offline — retrying': ['Bağlantı yok — yeniden deneniyor', 'Nincs kapcsolat — újrapróbálás', 'Offline — nuovo tentativo'],
   Partner: ['Karşı taraf', 'Partner', 'Interlocutore'],
-  'your partner': ['karşındaki kişi', 'a partnered', 'l’altra persona'],
   'Your partner': ['Karşı taraf', 'A partnered', 'L’altra persona'],
   Conversation: ['Konuşma', 'Beszélgetés', 'Conversazione'],
   Test: ['Test', 'Teszt', 'Test'],
@@ -99,15 +56,10 @@ const S: Record<string, [string, string, string]> = {
   'Invite your partner': ['Karşı tarafı davet et', 'Hívd meg a partneredet', 'Invita l’altra persona'],
   'Let them scan this code, or send them the link.': ['Bu kodu okutsun ya da bağlantıyı gönder.', 'Olvassa be ezt a kódot, vagy küldd el neki a linket.', 'Falle inquadrare questo codice o mandale il link.'],
   'Share link': ['Bağlantıyı paylaş', 'Link megosztása', 'Condividi il link'],
-  'When {name} talks, you hear it in {lang} and read it here.': [
-    '{name} konuştuğunda onu {lang} duyar ve burada okursun.',
-    'Amikor {name} beszél, {lang} nyelven hallod, és itt olvashatod.',
-    'Quando {name} parla, lo senti in {lang} e lo leggi qui.',
-  ],
-  "Alone for now? Try it: tap Talk, speak, and you'll hear the {target} translation yourself.": [
-    'Şimdilik yalnız mısın? Dene: Konuş’a dokun, konuş; {target} çeviriyi kendin duyarsın.',
-    'Egyelőre egyedül vagy? Próbáld ki: koppints a Beszélj gombra, beszélj, és magad hallod a fordítást ({target}).',
-    'Per ora non c’è nessuno? Prova: tocca Parla, parla e sentirai la traduzione in {target}.',
+  'When your partner talks, you hear it in {lang} and read it here.': [
+    'Karşı taraf konuştuğunda onu {lang} duyar ve burada okursun.',
+    'Amikor a partnered beszél, {lang} nyelven hallod, és itt olvashatod.',
+    'Quando l’altra persona parla, lo senti in {lang} e lo leggi qui.',
   ],
   'You both chose {lang}. One of you should pick another language.': [
     'İkiniz de {lang} seçtiniz. Biriniz başka bir dil seçmeli.',
@@ -170,9 +122,9 @@ const S: Record<string, [string, string, string]> = {
     'Egy telefonon a fordítás akkor szól, amikor a beszélő a Kész gombra koppint.',
     'Con un solo telefono la traduzione parte appena chi parla tocca Fatto.',
   ],
-  '{name} set the translation delay: {value}': ['{name} çeviri gecikmesini ayarladı: {value}', '{name} beállította a fordítás késleltetését: {value}', '{name} ha impostato il ritardo della traduzione: {value}'],
-  '{name} turned on test mode': ['{name} test modunu açtı', '{name} bekapcsolta a tesztmódot', '{name} ha attivato la modalità test'],
-  '{name} turned off test mode': ['{name} test modunu kapattı', '{name} kikapcsolta a tesztmódot', '{name} ha disattivato la modalità test'],
+  'Your partner set the translation delay: {value}': ['Karşı taraf çeviri gecikmesini ayarladı: {value}', 'A partnered beállította a fordítás késleltetését: {value}', 'L’altra persona ha impostato il ritardo della traduzione: {value}'],
+  'Your partner turned on test mode': ['Karşı taraf test modunu açtı', 'A partnered bekapcsolta a tesztmódot', 'L’altra persona ha attivato la modalità test'],
+  'Your partner turned off test mode': ['Karşı taraf test modunu kapattı', 'A partnered kikapcsolta a tesztmódot', 'L’altra persona ha disattivato la modalità test'],
   "Gemini isn't set up yet — its API key is missing on the server (see Settings).": [
     'Gemini henüz kurulmadı — sunucuda API anahtarı eksik (Ayarlar’a bak).',
     'A Gemini még nincs beállítva — hiányzik az API-kulcs a szerveren (lásd Beállítások).',
@@ -197,8 +149,8 @@ const S: Record<string, [string, string, string]> = {
     'A kör automatikusan véget ért (elérte a maximális hosszt)',
     'Turno terminato automaticamente (durata massima raggiunta)',
   ],
-  '{name} joined ({lang})': ['{name} katıldı ({lang})', '{name} csatlakozott ({lang})', 'Connesso: {name} ({lang})'],
-  '{name} sent a test sound': ['{name} bir test sesi gönderdi', '{name} teszthangot küldött', '{name} ha inviato un suono di prova'],
+  'Your partner joined ({lang})': ['Karşı taraf katıldı ({lang})', 'A partnered csatlakozott ({lang})', 'L’altra persona si è collegata ({lang})'],
+  'Your partner sent a test sound': ['Karşı taraf bir test sesi gönderdi', 'A partnered teszthangot küldött', 'L’altra persona ha inviato un suono di prova'],
   'Test sound sent to your partner': ['Test sesi karşı tarafa gönderildi', 'Teszthang elküldve a partnerednek', 'Suono di prova inviato all’altra persona'],
   'Your partner is not connected yet': ['Karşı taraf henüz bağlı değil', 'A partnered még nem csatlakozott', 'L’altra persona non è ancora connessa'],
   'Microphone access is blocked. Allow it in the browser settings, then tap Talk.': [
@@ -214,10 +166,10 @@ const S: Record<string, [string, string, string]> = {
 
   // Invite sheet
   'Join my live interpreter room': ['Canlı tercüman odama katıl', 'Lépj be az élő tolmács szobámba', 'Entra nella mia stanza di interpretariato dal vivo'],
-  '. Your partner scans this with the phone camera, picks their language and taps Start.': [
-    '. Karşı taraf bunu telefon kamerasıyla okutur, dilini seçer ve Başla’ya dokunur.',
-    '. A partnered beolvassa a telefonja kamerájával, kiválasztja a nyelvét, és az Indítás gombra koppint.',
-    '. L’altra persona lo inquadra con la fotocamera, sceglie la sua lingua e tocca Inizia.',
+  'Your partner scans this with the phone camera, picks their language and taps Start.': [
+    'Karşı taraf bunu telefon kamerasıyla okutur, dilini seçer ve Başla’ya dokunur.',
+    'A partnered beolvassa a telefonja kamerájával, kiválasztja a nyelvét, és az Indítás gombra koppint.',
+    'L’altra persona lo inquadra con la fotocamera, sceglie la sua lingua e tocca Inizia.',
   ],
   Copied: ['Kopyalandı', 'Kimásolva', 'Copiato'],
   'Copy link': ['Bağlantıyı kopyala', 'Link másolása', 'Copia il link'],
@@ -229,10 +181,10 @@ const S: Record<string, [string, string, string]> = {
     'A partnered a saját telefonján választja ki a nyelvét.',
     'L’altra persona sceglie la sua lingua sul proprio telefono.',
   ],
-  '{name} speaks {lang} and picks it on their own phone.': [
-    '{name} {lang} konuşuyor ve dilini kendi telefonunda seçiyor.',
-    '{name} nyelve: {lang} — ezt a saját telefonján állítja be.',
-    '{name} parla {lang} e lo sceglie sul proprio telefono.',
+  'Your partner speaks {lang} and picks it on their own phone.': [
+    'Karşı taraf {lang} konuşuyor ve dilini kendi telefonunda seçiyor.',
+    'A partnered nyelve: {lang} — ezt a saját telefonján állítja be.',
+    'L’altra persona parla {lang} e lo sceglie sul proprio telefono.',
   ],
 
   // Settings sheet
@@ -250,7 +202,6 @@ const S: Record<string, [string, string, string]> = {
     'Ognuno usa il proprio telefono, meglio con gli auricolari.',
   ],
   Change: ['Değiştir', 'Módosítás', 'Cambia'],
-  Name: ['Ad', 'Név', 'Nome'],
   Talking: ['Konuşma', 'Beszéd', 'Parlare'],
   'Tap Talk, speak, tap again. Or hold it while you talk. Translation streams while you speak.': [
     'Konuş’a dokun, konuş, tekrar dokun. Ya da konuşurken basılı tut. Çeviri sen konuşurken akar.',
@@ -286,7 +237,6 @@ const S: Record<string, [string, string, string]> = {
     'A tesztmód fordítás nélkül visszajátssza a hangodat — így kredit nélkül ellenőrizheted a hangot.',
     'La modalità test riproduce la tua voce senza tradurla — utile per provare l’audio senza consumare crediti.',
   ],
-  Save: ['Kaydet', 'Mentés', 'Salva'],
   Close: ['Kapat', 'Bezárás', 'Chiudi'],
 
   // AI practice partner

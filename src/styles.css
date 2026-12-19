@@ -173,10 +173,6 @@ p {
 .input::placeholder {
   color: var(--faint);
 }
-.input-sm {
-  min-height: 40px;
-  font-size: 15px;
-}
 
 .field {
   display: flex;
@@ -444,31 +440,6 @@ p {
   margin-top: 2px;
   font-size: 17px;
   color: var(--muted);
-}
-.steps {
-  margin: 0;
-  padding-left: 20px;
-  display: grid;
-  gap: 6px;
-  font-size: 14px;
-  line-height: 1.45;
-  color: var(--muted);
-}
-.fine {
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--muted);
-  text-align: center;
-}
-.fine b {
-  color: var(--text);
-}
-.join-other {
-  display: flex;
-  gap: 8px;
-}
-.join-other .input {
-  flex: 1;
 }
 
 /* ───────── conversation screens ───────── */
@@ -1199,21 +1170,6 @@ p {
   font-size: 15px;
   line-height: 1.45;
   color: var(--muted);
-}
-.invite p b {
-  color: var(--text);
-}
-.link-box {
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-.link-box code {
-  font-size: 13px;
-  color: var(--muted);
-  word-break: break-all;
 }
 
 /* ───────── small and large screens ───────── */

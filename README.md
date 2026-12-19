@@ -2,6 +2,8 @@
 
 Two people open the same link on two phones and put on headphones. When one of you talks, your phone streams your voice to Gemini's live speech-to-speech translation model (`gemini-4-live-translate`). The other phone plays the translated voice and shows the text. Then the other person replies.
 
+The start page asks for nothing but the essentials: one phone or two, your language, and Start. There are no names: the other person is shown by their language (for example "Turkish · Connected"). To invite someone, tap the pill at the top: they scan the QR code (or you share the link), pick their language and tap Start.
+
 The screen is dark, like live subtitles: the newest sentence is large at the bottom and earlier ones fade upward (scroll up for the history). Your own words are amber and the other person's are teal, and a soft glow in the speaker's colour follows the voice level. A floating bar at the bottom holds the big Talk button, the language button (for example `EN/TR`) and Settings. The pill at the top shows who you are talking with and their language, or opens the invite while you are alone. Next to it is the delay switch (see below).
 
 **One phone** (the lobby's second tab, or Settings → Phones): both people share a single phone, for example lying on the table between you. There is one Talk button and a toggle next to it that shows who speaks now (for example `EN` / `TR`); the language pair sits at the top (`EN ⇄ TR`) and opens the language picker. Tap Talk, speak, and tap Done. The phone then says the translation out loud in the other language and writes it in the chat. After each turn the toggle switches to the other person by itself; you can also set it by hand. Details:

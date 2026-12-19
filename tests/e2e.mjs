@@ -121,7 +121,9 @@ try {
   check('Server reports Gemini configured, and no other model', sA0.config.providers.gemini && Object.keys(sA0.config.providers).join() === 'gemini', JSON.stringify(sA0.config.providers));
   check('The translation delay starts at 2 s', sA0.delay === 2000, `delay=${sA0.delay}`);
   await pickLang(A, 'Magyar');
-  await A.fill('#name', 'Gergely');
+  const lobbyText = await A.locator('.lobby-card').innerText();
+  const room = roomUrl.split('/').pop();
+  check('The start page is just phones, language and Start: no name, no room code, no other-room box', (await A.locator('.lobby input').count()) === 0 && !lobbyText.includes(room), lobbyText.replace(/\n/g, ' | '));
   const startHu = await A.locator('button.btn-xl').innerText();
   check('Picking Magyar turns the interface Hungarian', /Indítás · Magyar/.test(startHu), startHu);
   await A.screenshot({ path: path.join(OUT, '1-lobby.png') });
@@ -129,6 +131,13 @@ try {
   await waitFor(A, (s) => s.phase === 'live' && s.link === 'waiting', 20000, 'A waiting');
   check('A is live and waiting for a partner', true);
   await A.screenshot({ path: path.join(OUT, '2-waiting-invite.png') });
+  await A.locator('.who-pill').click();
+  await A.waitForSelector('.sheet .invite');
+  await sleep(300);
+  const inviteText = await A.locator('.sheet').innerText();
+  check('The invite shows the QR code and buttons, not the room code or the raw link', (await A.locator('.sheet img.qr').count()) === 1 && !inviteText.includes(room) && !inviteText.includes('http'), inviteText.replace(/\n/g, ' | '));
+  await A.screenshot({ path: path.join(OUT, '2b-invite.png') });
+  await A.keyboard.press('Escape');
 
   // ── Phone B without the code is blocked, then uses the invite link
   const invite = await A.evaluate(() => window.tolmacs.inviteUrl());
@@ -136,12 +145,13 @@ try {
   await B.goto(invite);
   await B.waitForSelector('text=Start');
   await pickLang(B, 'English');
-  await B.fill('#name', 'Anna');
   await B.click('button.btn-xl');
   await waitFor(A, (s) => s.partnerOnline, 30000, 'A sees partner');
   await waitFor(B, (s) => s.partnerOnline, 30000, 'B sees partner');
   const sA1 = await state(A);
-  check('Phones linked over WebRTC', sA1.link === 'connected' && sA1.partner?.name === 'Anna', `A partner=${sA1.partner?.name} lang=${sA1.partner?.lang}`);
+  check('Phones linked over WebRTC', sA1.link === 'connected' && sA1.partner?.lang === 'en', `A partner lang=${sA1.partner?.lang}`);
+  const pillA = (await A.locator('.who-pill').innerText()).replace(/\n/g, ' ');
+  check('No names: the partner is shown by their language (Angol · Kapcsolódva)', /^Angol Kapcsolódva$/.test(pillA), pillA);
 
   async function speakTurn(speaker, ms) {
     const box = await speaker.locator('button.mic').boundingBox();
@@ -224,7 +234,7 @@ try {
     check('The delay switch speaks Hungarian on the Hungarian phone (Élő · 2 mp · 4 mp)', labelsHu.join('|') === 'Élő|2 mp|4 mp', labelsHu.join(' | '));
     await seg.locator('button', { hasText: 'Live' }).click();
     const sA = await waitFor(A, (s) => s.delay === 0, 5000, 'A follows Live');
-    check("Changing the delay on one phone changes it on the other, with a note", /Anna.*Élő/.test(sA.toast?.text ?? ''), sA.toast?.text);
+    check("Changing the delay on one phone changes it on the other, with a note", /^A partnered .*: Élő$/.test(sA.toast?.text ?? ''), sA.toast?.text);
     const live = await runTurn('hello', { name: 'gemini live' });
     check('Delay Live: the listener plays the translation as soon as it arrives', live.playDelay !== null && live.playDelay < 500, `first sound played ${live.playDelay} ms after it arrived`);
     await A.locator('.top .delay-seg button', { hasText: '4 mp' }).click();
@@ -292,6 +302,7 @@ try {
   await sleep(400);
   await A.screenshot({ path: path.join(OUT, '7-settings.png') });
   const settingsText = await A.locator('.sheet').innerText();
+  check('Settings ask for no name and no access code', (await A.locator('.sheet input:not([type=checkbox])').count()) === 0, settingsText.match(/Name|Access code/)?.[0] ?? '');
   check('Settings no longer offer hands-free or auto-stop', !/Hands-free|Stop automatically/i.test(settingsText));
   check('Settings: only Gemini, with the translation delay explained', /Gemini/.test(settingsText) && !/Qwen|Palabra/.test(settingsText) && /Translation delay/.test(settingsText), settingsText.match(/Translation delay[^\n]*/)?.[0]);
   await A.keyboard.press('Escape');
@@ -309,7 +320,7 @@ try {
     const micHu = await A.locator('.mic-label').innerText();
     check('A Hungarian speaker gets a Hungarian interface', /Koppints a beszédhez/.test(micHu), micHu);
     const pill = (await A.locator('.who-pill').innerText()).replace(/\n/g, ' ');
-    check("The partner's language is shown in the reader's language (Olasz)", /Anna.*Olasz/.test(pill), pill);
+    check("The partner's language is shown in the reader's language (Olasz)", /^Olasz/.test(pill), pill);
     const huStart = log.length;
     await runTurn('hello', { name: 'HU→IT' });
     const before = (await state(A)).turns.length;

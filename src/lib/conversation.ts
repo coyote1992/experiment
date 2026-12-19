@@ -18,7 +18,6 @@ export type MicPhase = 'idle' | 'connecting' | 'live' | 'finishing';
 export interface Turn {
   id: string;
   mine: boolean;
-  name: string;
   provider: ProviderId;
   label: string;
   srcLang: string;
@@ -57,7 +56,6 @@ export interface PracticePartner {
 export interface Settings {
   /** Two phones linked together, or one phone shared by both people, who take turns. */
   mode: 'two' | 'one';
-  name: string;
   lang: string;
   practiceLang: string;
   /**
@@ -70,7 +68,6 @@ export interface Settings {
 }
 
 export interface Partner {
-  name: string;
   lang: string;
   deviceId: string;
 }
@@ -132,7 +129,6 @@ function defaultSettings(): Settings {
   const lang = guessLanguage();
   return {
     mode: 'two',
-    name: '',
     lang,
     practiceLang: defaultPartnerLanguage(lang),
     speakerVoices: {},
@@ -346,8 +342,8 @@ export class Conversation {
     }
     this.store.set({ settings });
     saveJSON(SETTINGS_KEY, settings);
-    if (settings.lang !== prev.lang || patch.name !== undefined) {
-      this.room?.send({ t: 'profile', name: settings.name, lang: settings.lang });
+    if (settings.lang !== prev.lang) {
+      this.room?.send({ t: 'profile', lang: settings.lang });
     }
     // A practice partner keeps its language: a new practice language (or speaking its language yourself) ends it.
     const p = this.state.practice;
@@ -484,7 +480,6 @@ export class Conversation {
     const turn: Turn = {
       id: uid(),
       mine: true,
-      name: solo ? langName(source, this.ui) : s.settings.name || 'Me',
       provider,
       label: support.label,
       srcLang: source.id,
@@ -498,7 +493,7 @@ export class Conversation {
     };
     this.addTurn(turn);
     this.store.set({ mic: 'connecting' });
-    this.room?.send({ t: 'turn', id: turn.id, phase: 'start', provider, label: support.label, srcLang: source.id, tgtLang: target.id, name: turn.name });
+    this.room?.send({ t: 'turn', id: turn.id, phase: 'start', provider, label: support.label, srcLang: source.id, tgtLang: target.id });
 
     const listenLocally = () => solo || this.state.settings.monitor || !this.state.partnerOnline;
     // On one phone the translation is said out loud once the speaker has finished (tapped stop),
@@ -606,7 +601,7 @@ export class Conversation {
     this.endSmooth(a.turn.id);
     this.flushText(a);
     this.patchTurn(a.turn.id, { status: 'done', metrics });
-    this.room?.send({ t: 'turn', id: a.turn.id, phase: 'end', provider: a.turn.provider, label: a.turn.label, srcLang: a.turn.srcLang, tgtLang: a.turn.tgtLang, name: a.turn.name, metrics });
+    this.room?.send({ t: 'turn', id: a.turn.id, phase: 'end', provider: a.turn.provider, label: a.turn.label, srcLang: a.turn.srcLang, tgtLang: a.turn.tgtLang, metrics });
     this.active = null;
     this.store.set({ mic: 'idle' });
     if (a.turn.side) {
@@ -642,7 +637,7 @@ export class Conversation {
     if (a.maxTimer) clearTimeout(a.maxTimer);
     a.session.close();
     this.patchTurn(a.turn.id, { status: 'error', error: message });
-    this.room?.send({ t: 'turn', id: a.turn.id, phase: 'end', provider: a.turn.provider, label: a.turn.label, srcLang: a.turn.srcLang, tgtLang: a.turn.tgtLang, name: a.turn.name, error: message });
+    this.room?.send({ t: 'turn', id: a.turn.id, phase: 'end', provider: a.turn.provider, label: a.turn.label, srcLang: a.turn.srcLang, tgtLang: a.turn.tgtLang, error: message });
     this.toast(message, 'error');
     if (this.active === a) this.active = null;
     this.store.set({ mic: 'idle' });
@@ -672,7 +667,7 @@ export class Conversation {
 
   private sendHello(): void {
     const s = this.state;
-    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, name: s.settings.name, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs, delay: s.delay, delayTs: s.delayTs, speakerVoices: s.settings.speakerVoices, speakerVoicesTs: s.settings.speakerVoicesTs });
+    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs, delay: s.delay, delayTs: s.delayTs, speakerVoices: s.settings.speakerVoices, speakerVoicesTs: s.settings.speakerVoicesTs });
   }
 
   private onPartnerGone(): void {
@@ -687,7 +682,7 @@ export class Conversation {
     switch (m.t) {
       case 'hello': {
         const isNew = !this.state.partner || this.state.partner.deviceId !== m.deviceId;
-        this.store.set({ partner: { name: m.name, lang: m.lang, deviceId: m.deviceId }, partnerOnline: true });
+        this.store.set({ partner: { lang: m.lang, deviceId: m.deviceId }, partnerOnline: true });
         if (m.providerTs > this.state.providerTs && isProvider(m.provider) && this.isUsable(m.provider)) {
           this.store.set({ provider: m.provider, providerTs: m.providerTs });
           saveJSON(PROVIDER_KEY, { id: m.provider, ts: m.providerTs });
@@ -695,26 +690,26 @@ export class Conversation {
         if (m.delay !== undefined && isDelay(m.delay) && (m.delayTs ?? 0) > this.state.delayTs) this.applyDelay(m.delay, m.delayTs ?? 0);
         if (m.speakerVoices && (m.speakerVoicesTs ?? 0) > this.state.settings.speakerVoicesTs) this.updateSettings({ speakerVoices: m.speakerVoices, speakerVoicesTs: m.speakerVoicesTs });
         if (this.state.practice) this.stopPractice();
-        if (isNew) this.toast(this.tr('{name} joined ({lang})', { name: m.name || this.tr('Your partner'), lang: langName(getLanguage(m.lang), this.ui) }));
+        if (isNew) this.toast(this.tr('Your partner joined ({lang})', { lang: langName(getLanguage(m.lang), this.ui) }));
         break;
       }
       case 'speakerVoices':
         if (m.ts > this.state.settings.speakerVoicesTs) this.updateSettings({ speakerVoices: m.voices, speakerVoicesTs: m.ts });
         break;
       case 'profile':
-        this.store.set((s) => ({ partner: s.partner ? { ...s.partner, name: m.name, lang: m.lang } : { name: m.name, lang: m.lang, deviceId: '' } }));
+        this.store.set((s) => ({ partner: s.partner ? { ...s.partner, lang: m.lang } : { lang: m.lang, deviceId: '' } }));
         break;
       case 'provider':
         if (m.ts > this.state.providerTs && isProvider(m.id) && this.isUsable(m.id)) {
           this.store.set({ provider: m.id, providerTs: m.ts });
           saveJSON(PROVIDER_KEY, { id: m.id, ts: m.ts });
-          this.toast(this.tr(m.id === 'echo' ? '{name} turned on test mode' : '{name} turned off test mode', { name: this.state.partner?.name || this.tr('Your partner') }));
+          this.toast(this.tr(m.id === 'echo' ? 'Your partner turned on test mode' : 'Your partner turned off test mode'));
         }
         break;
       case 'delay':
         if (m.ts > this.state.delayTs && isDelay(m.ms)) {
           this.applyDelay(m.ms, m.ts);
-          this.toast(this.tr('{name} set the translation delay: {value}', { name: this.state.partner?.name || this.tr('Your partner'), value: delayLabel(m.ms, this.ui) }));
+          this.toast(this.tr('Your partner set the translation delay: {value}', { value: delayLabel(m.ms, this.ui) }));
         }
         break;
       case 'turn':
@@ -723,7 +718,6 @@ export class Conversation {
           this.addTurn({
             id: m.id,
             mine: false,
-            name: m.name || this.state.partner?.name || '',
             provider: m.provider,
             label: m.label,
             srcLang: m.srcLang,
@@ -753,7 +747,7 @@ export class Conversation {
       }
       case 'chime':
         this.playChime();
-        this.toast(this.tr('{name} sent a test sound', { name: this.state.partner?.name || this.tr('Your partner') }));
+        this.toast(this.tr('Your partner sent a test sound'));
         break;
       default:
         break;
@@ -852,7 +846,6 @@ export class Conversation {
     const turn: Turn = {
       id: uid(),
       mine: false,
-      name: practiceName(p.lang, this.ui),
       provider,
       label: support.label,
       srcLang: source.id,

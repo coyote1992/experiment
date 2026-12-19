@@ -49,7 +49,7 @@ export function Live({ conv }: { conv: Conversation }) {
   const support = pairSupport(s.provider, target, ui);
   // The AI practice partner stands in for a real one until somebody joins.
   const practice = !s.partnerOnline ? s.practice : null;
-  const partnerName = practice ? practiceName(practice.lang, ui) : s.partner?.name || '';
+  const partnerName = practice ? practiceName(practice.lang, ui) : T('Your partner');
   const partnerLang = practice ? getLanguage(practice.lang) : s.partner ? getLanguage(s.partner.lang) : null;
   const partnerSpeaking = s.partnerTurnLive || (s.playing && !s.turns[s.turns.length - 1]?.mine);
   const speaking = s.mic !== 'idle' ? 'me' : partnerSpeaking ? 'them' : 'none';
@@ -60,20 +60,15 @@ export function Live({ conv }: { conv: Conversation }) {
 
   let pillDot: string = s.link;
   if (online) pillDot = partnerSpeaking || practice?.status === 'speaking' ? 'speaking' : 'connected';
-  // The pill: who I'm talking with and their language (the practice partner: its scene), or the invite.
-  // Kept short: the top bar shares its width with the model switch.
-  let pillName = online ? partnerName || T('Partner') : T('Invite');
-  let pillSub = linkText[s.link];
-  if (practice) {
-    pillName = langTitle(getLanguage(practice.lang), ui);
-    pillSub = T(SCENARIOS.find((x) => x.id === practice.scenario)?.label ?? '');
-  }
-  else if (online && partnerLang) pillSub = langTitle(partnerLang, ui);
+  // The pill: the language of whoever I'm talking with and the link (the practice partner: its scene),
+  // or the invite. Kept short: the top bar shares its width with the delay switch.
+  const pillName = online && partnerLang ? langTitle(partnerLang, ui) : T('Invite');
+  const pillSub = practice ? T(SCENARIOS.find((x) => x.id === practice.scenario)?.label ?? '') : linkText[s.link];
 
   // What the line above the Talk button says while I'm not talking.
   let idleLabel: string | undefined;
   if (practice?.status === 'thinking') idleLabel = T('{name} is thinking…', { name: partnerName });
-  else if (partnerSpeaking && online) idleLabel = T('{name} is talking — you hear it in {lang}', { name: partnerName || T('Your partner'), lang: langName(me, ui) });
+  else if (partnerSpeaking && online) idleLabel = T('{name} is talking — you hear it in {lang}', { name: partnerName, lang: langName(me, ui) });
 
   const notes = [...support.notes];
   if (s.partnerOnline && s.partner?.lang === s.settings.lang) notes.push(T('You both chose {lang}. One of you should pick another language.', { lang: langName(me, ui) }));
@@ -83,7 +78,7 @@ export function Live({ conv }: { conv: Conversation }) {
       <div className="glow" aria-hidden />
       <header className="top">
         <div className="pill-wrap">
-          <button type="button" className="who-pill" onClick={() => setSheet('invite')} aria-label={practice ? `${partnerName} · ${pillSub}` : online ? `${pillName} · ${pillSub} — ${T('Invite partner')}` : `${T('Invite partner')} — ${pillSub}`}>
+          <button type="button" className="who-pill" onClick={() => setSheet('invite')} aria-label={practice ? `${partnerName} · ${pillSub}` : online ? `${T('Partner')} · ${pillName} · ${pillSub}` : `${T('Invite partner')} — ${pillSub}`}>
             <span className={`dot ${pillDot}`} aria-hidden />
             <span className="pill-text">
               <span className="pill-name">{pillName}</span>
@@ -137,10 +132,9 @@ export function Live({ conv }: { conv: Conversation }) {
                 </p>
               </div>
             ) : null}
-            <p className="stage-hint sm">{T("Alone for now? Try it: tap Talk, speak, and you'll hear the {target} translation yourself.", { target: langName(target, ui) })}</p>
           </div>
         ) : (
-          <p className="stage-hint">{T('When {name} talks, you hear it in {lang} and read it here.', { name: partnerName || T('your partner'), lang: langName(me, ui) })}</p>
+          <p className="stage-hint">{T('When your partner talks, you hear it in {lang} and read it here.', { lang: langName(me, ui) })}</p>
         )}
       </Captions>
 
@@ -254,8 +248,8 @@ function Caption({ turn, conv, ui, perspective, now }: { turn: Turn; conv: Conve
   let label: string;
   if (solo) label = T('{lang} speaker', { lang: langName(src, ui) });
   else if (turn.mine) label = `${T('You')} · ${langTitle(src, ui)}`;
-  else if (turn.practice) label = turn.name;
-  else label = `${turn.name || T('Partner')} · ${langTitle(src, ui)}`;
+  else if (turn.practice) label = practiceName(turn.srcLang, ui);
+  else label = `${T('Partner')} · ${langTitle(src, ui)}`;
   const statusText: Record<Turn['status'], string> = {
     connecting: T('connecting…'),
     live: T('live'),

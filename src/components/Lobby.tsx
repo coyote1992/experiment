@@ -3,7 +3,8 @@ import type { Conversation } from '../lib/conversation';
 import { useStore } from '../lib/store';
 import { getLanguage } from '../lib/languages';
 import { t, uiFor } from '../lib/i18n';
-import { LanguageSelect, Segmented } from './ui';
+import { Segmented } from './ui';
+import { LanguageFields } from './Sheets';
 
 export function Lobby({ conv }: { conv: Conversation }) {
   const s = useStore(conv.store);
@@ -38,41 +39,22 @@ export function Lobby({ conv }: { conv: Conversation }) {
 
   return (
     <main className="lobby">
+      <div className="lobby-glow" aria-hidden />
       <div className="lobby-card">
-        <div className="brand-lg">
-          <span className="logo" aria-hidden>
-            <span />
-            <span />
-          </span>
-          <div>
-            <h1>Tolmács</h1>
-            <p>{T(one ? 'Live interpreter on one phone' : 'Live interpreter for two phones')}</p>
-          </div>
-        </div>
+        <header className="lobby-head">
+          <h1>Tolmács</h1>
+          <p>{T(one ? 'Live interpreter on one phone' : 'Live interpreter for two phones')}</p>
+        </header>
 
         <Segmented
           ariaLabel={T('Phones')}
           value={s.settings.mode}
           onChange={(mode) => conv.updateSettings({ mode })}
           options={[
-            { value: 'two', label: `📱📱 ${T('Two phones')}` },
-            { value: 'one', label: `📱 ${T('One phone')}` },
+            { value: 'two', label: T('Two phones') },
+            { value: 'one', label: T('One phone') },
           ]}
         />
-
-        {one ? (
-          <ol className="steps">
-            <li>{T('Put the phone between you, with the sound up.')}</li>
-            <li>{T('Tap the mic, speak, tap again — the phone says it out loud in the other language and writes it down.')}</li>
-            <li>{T('Then the other person taps and answers: the phone switches sides by itself.')}</li>
-          </ol>
-        ) : (
-          <ol className="steps">
-            <li>{T('Both of you open this page (scan the QR code on the next screen).')}</li>
-            <li>{T('Put on headphones and pick your own language.')}</li>
-            <li>{T('Tap the mic, speak, tap again — your partner hears you in their language.')}</li>
-          </ol>
-        )}
 
         {needsCode ? (
           <form className="field" onSubmit={submitCode}>
@@ -87,24 +69,33 @@ export function Lobby({ conv }: { conv: Conversation }) {
           </form>
         ) : null}
 
-        <div className="field">
-          <label htmlFor="lang">{T('I speak')}</label>
-          <LanguageSelect id="lang" ui={ui} value={s.settings.lang} onChange={(lang) => conv.updateSettings({ lang })} />
-        </div>
-        {one ? (
-          <div className="field">
-            <label htmlFor="other-lang">{T('The other person speaks')}</label>
-            <LanguageSelect id="other-lang" ui={ui} value={s.settings.practiceLang} onChange={(practiceLang) => conv.updateSettings({ practiceLang })} />
-          </div>
-        ) : (
+        <LanguageFields conv={conv} ui={ui} lobby />
+
+        {one ? null : (
           <div className="field">
             <label htmlFor="name">{T('My name (optional)')}</label>
             <input id="name" className="input" value={s.settings.name} maxLength={24} placeholder={T('e.g. Alex')} onChange={(e) => conv.updateSettings({ name: e.target.value })} />
           </div>
         )}
 
+        <ol className="steps">
+          {one ? (
+            <>
+              <li>{T('Put the phone between you, with the sound up.')}</li>
+              <li>{T('Tap Talk, speak, tap again — the phone says it out loud in the other language and writes it down.')}</li>
+              <li>{T('Then the other person taps and answers: the phone switches sides by itself.')}</li>
+            </>
+          ) : (
+            <>
+              <li>{T('Both of you open this page (scan the QR code on the next screen).')}</li>
+              <li>{T('Put on headphones and pick your own language.')}</li>
+              <li>{T('Tap Talk, speak, tap again — your partner hears you in their language.')}</li>
+            </>
+          )}
+        </ol>
+
         <button className="btn btn-primary btn-xl" type="button" disabled={joining || needsCode} onClick={start}>
-          {joining ? T('Starting…') : T('Start · {lang}', { lang: one ? `${lang.flag} ${lang.native} ⇄ ${other.flag} ${other.native}` : `${lang.flag} ${lang.native}` })}
+          {joining ? T('Starting…') : T('Start · {lang}', { lang: one ? `${lang.native} ⇄ ${other.native}` : lang.native })}
         </button>
         {one ? (
           <p className="fine">{T('The microphone is only sent to the translation model while someone is talking.')}</p>

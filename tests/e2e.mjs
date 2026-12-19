@@ -99,6 +99,11 @@ for (const [name, p] of [['A', A], ['B', B]]) {
   });
 }
 
+// Pick a language in a language picker: the group'th picker on the page (0 = "I speak"), by native name.
+async function pickLang(p, native, group = 0) {
+  await p.locator('.lang-grid').nth(group).locator('[role=radio]', { hasText: native }).click();
+}
+
 const state = (p) => p.evaluate(() => {
   const s = window.tolmacs.state;
   return { phase: s.phase, link: s.link, partnerOnline: s.partnerOnline, provider: s.provider, mic: s.mic, micError: s.micError, turns: s.turns, partner: s.partner, toast: s.toast, config: s.config, practice: s.practice, voices: s.settings.speakerVoices };
@@ -122,8 +127,10 @@ try {
   await waitFor(A, (s) => s.config?.access.ok, 5000, 'config');
   const sA0 = await state(A);
   check('Server reports all three providers configured', sA0.config.providers.gemini && sA0.config.providers.qwen && sA0.config.providers.palabra);
-  await A.selectOption('#lang', 'hu');
+  await pickLang(A, 'Magyar');
   await A.fill('#name', 'Gergely');
+  const startHu = await A.locator('button.btn-xl').innerText();
+  check('Picking Magyar turns the interface Hungarian', /Indítás · Magyar/.test(startHu), startHu);
   await A.screenshot({ path: path.join(OUT, '1-lobby.png') });
   await A.click('button.btn-xl');
   await waitFor(A, (s) => s.phase === 'live' && s.link === 'waiting', 20000, 'A waiting');
@@ -135,7 +142,7 @@ try {
   check('Invite link carries room + access code', invite.includes('/r/') && invite.includes('code=letmein'), invite);
   await B.goto(invite);
   await B.waitForSelector('text=Start');
-  await B.selectOption('#lang', 'en');
+  await pickLang(B, 'English');
   await B.fill('#name', 'Anna');
   await B.click('button.btn-xl');
   await waitFor(A, (s) => s.partnerOnline, 30000, 'A sees partner');
@@ -251,7 +258,7 @@ try {
     const C = await (await browser.newContext({ ...phone, locale: 'tr-TR' })).newPage();
     await C.goto(invite);
     await C.waitForSelector('text=Başla');
-    const lang = await C.locator('#lang').inputValue();
+    const lang = await C.evaluate(() => window.tolmacs.state.settings.lang);
     check('A Turkish phone opens the invite in Turkish', lang === 'tr', `lang=${lang}`);
     await C.screenshot({ path: path.join(OUT, '0-lobby-turkish.png') });
     await C.context().close();
@@ -303,6 +310,48 @@ try {
   check('Settings no longer offer hands-free or auto-stop', !/Hands-free|Stop automatically/i.test(settingsText));
   await A.keyboard.press('Escape');
 
+  // ── Hungarian ↔ Italian: B switches language from the conversation screen (language button)
+  {
+    await A.evaluate(() => window.tolmacs.updateSettings({ lang: 'hu' }));
+    await B.locator('.lang-btn').click();
+    await B.locator('.sheet .lang-grid').first().locator('[role=radio]', { hasText: 'Italiano' }).click();
+    await B.keyboard.press('Escape');
+    await waitFor(A, (s) => s.partner?.lang === 'it', 5000, 'A sees B speaks Italian');
+    await waitFor(B, (s) => s.partner?.lang === 'hu', 5000, 'B sees A speaks Hungarian');
+    const micIt = await B.locator('.mic-label').innerText();
+    check('An Italian speaker gets an Italian interface', /Tocca per parlare/.test(micIt), micIt);
+    const micHu = await A.locator('.mic-label').innerText();
+    check('A Hungarian speaker gets a Hungarian interface', /Koppints a beszédhez/.test(micHu), micHu);
+    const pill = (await A.locator('.who-pill').innerText()).replace(/\n/g, ' ');
+    check("The partner's language is shown in the reader's language (Olasz)", /Anna.*Olasz/.test(pill), pill);
+    const huStart = log.length;
+    await runProvider('gemini', 'hello');
+    await runProvider('palabra', 'Hi, how are you?');
+    await B.evaluate(() => window.tolmacs.setProvider('gemini'));
+    await waitFor(A, (s) => s.provider === 'gemini', 5000, 'A synced gemini');
+    const before = (await state(A)).turns.length;
+    await speakTurn(B, 3200);
+    const sA = await waitFor(A, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, 'it→hu done on A');
+    const t = sA.turns[sA.turns.length - 1];
+    check('IT→HU: A receives the translation with audio', t.status === 'done' && t.srcLang === 'it' && t.tgtLang === 'hu' && t.hasAudio, `"${t.translation}"`);
+    const huLog = log.slice(huStart).join('\n');
+    check('HU→IT: Gemini is asked for Italian, the Hungarian speaker sounds male (Charon)', /gemini token .*target=it voice=Charon/.test(huLog));
+    check('IT→HU: Gemini is asked for Hungarian, the Italian speaker sounds like themselves', /gemini token .*target=hu voice=mirror/.test(huLog));
+    check('HU→IT: Palabra uses its standard model (Delta2 has no Hungarian)', /palabra set_task src=hu tgt=it model=standard/.test(huLog));
+    await sleep(600);
+    await B.screenshot({ path: path.join(OUT, '5b-italian-listener.png') });
+    await A.screenshot({ path: path.join(OUT, '5c-hungarian-speaker.png') });
+
+    // English → Italian: both are Delta2 languages
+    await A.evaluate(() => window.tolmacs.updateSettings({ lang: 'en' }));
+    await waitFor(B, (s) => s.partner?.lang === 'en', 5000, 'B sees A speaks English');
+    const enStart = log.length;
+    await runProvider('palabra', 'Hi, how are you?');
+    check('EN→IT: Palabra uses its newest model (Delta2)', /palabra set_task src=en tgt=it model=delta2/.test(log.slice(enStart).join('\n')));
+    await B.evaluate(() => window.tolmacs.updateSettings({ lang: 'tr' }));
+    await waitFor(A, (s) => s.partner?.lang === 'tr', 5000, 'B back to Turkish');
+  }
+
   // ── A model with no API key is hidden, and a remembered choice of it falls back to one that works
   {
     const ctx = await browser.newContext(phone);
@@ -341,9 +390,9 @@ try {
     await P.locator('.chip', { hasText: 'Café' }).click();
     const s1 = await waitFor(P, (s) => s.practice && s.turns.some((t) => !t.mine && t.status === 'done'), 30000, 'practice partner greets');
     const greet = s1.turns.find((t) => !t.mine);
-    const header = await P.locator('.panel.partner .who .name').innerText();
+    const header = await P.locator('.who-pill').innerText();
     check('Practice partner (Turkish, female) greets first, translated to English with audio', s1.practice.lang === 'tr' && s1.practice.gender === 'female' && greet.hasAudio && Boolean(greet.translation), `"${greet.translation}" src "${greet.source}" audio=${greet.hasAudio} metrics=${JSON.stringify(greet.metrics)}`);
-    check('Practice partner is shown by language, not by a name', /^Turkish partner/.test(header) && !/Elif/.test(header), header.replace(/\n/g, ' '));
+    check('Practice partner is shown by language, not by a name', /^Turkish/.test(header) && /AI/.test(header) && !/Elif/.test(header), header.replace(/\n/g, ' '));
     await waitFor(P, (s) => s.practice?.status === 'listening' && !s.playing, 15000, 'practice partner listening');
     await speakTurn(P, 3000);
     const s2 = await waitFor(P, (s) => s.turns.filter((t) => !t.mine && t.status === 'done').length >= 2, 40000, 'practice partner answers');
@@ -358,7 +407,7 @@ try {
     await P.screenshot({ path: path.join(OUT, '11-practice.png') });
     await P.locator('button[aria-label="End practice"]').click();
     const s3 = await state(P);
-    check('Ending practice clears it and shows the invite again', !s3.practice && s3.turns.length === 0 && (await P.locator('.invite-inline').count()) === 1);
+    check('Ending practice clears it and shows the invite again', !s3.practice && s3.turns.length === 0 && (await P.locator('.invite-card').count()) === 1);
     await ctx.close();
   }
 
@@ -370,8 +419,8 @@ try {
     await S.goto(`http://127.0.0.1:${PORT}/?code=letmein`);
     await S.waitForSelector('button.btn-xl');
     await S.locator('[aria-label="Phones"] button', { hasText: 'One phone' }).click();
-    await S.selectOption('#lang', 'en');
-    await S.selectOption('#other-lang', 'tr');
+    await pickLang(S, 'English', 0);
+    await pickLang(S, 'Türkçe', 1);
     await sleep(200);
     await S.screenshot({ path: path.join(OUT, '12-one-phone-lobby.png') });
     await S.click('button.btn-xl');
@@ -443,8 +492,34 @@ try {
     await sleep(1500);
     await S.screenshot({ path: path.join(OUT, '14-one-phone-history.png') });
 
+    // Any two languages, picked and swapped from the screen
+    await S.locator('.pair-btn').click();
+    await pickLang(S, 'Magyar', 0);
+    await pickLang(S, 'Italiano', 1);
+    let st = await S.evaluate(() => window.tolmacs.state.settings);
+    check('One phone: any two languages can be picked (Magyar ⇄ Italiano)', st.lang === 'hu' && st.practiceLang === 'it', `${st.lang} ⇄ ${st.practiceLang}`);
+    await pickLang(S, 'Italiano', 0);
+    st = await S.evaluate(() => window.tolmacs.state.settings);
+    check("Picking the other side's language swaps the two", st.lang === 'it' && st.practiceLang === 'hu', `${st.lang} ⇄ ${st.practiceLang}`);
+    await S.locator('.swap-btn').click();
+    st = await S.evaluate(() => window.tolmacs.state.settings);
+    check('The Swap button swaps them back', st.lang === 'hu' && st.practiceLang === 'it', `${st.lang} ⇄ ${st.practiceLang}`);
+    await sleep(200);
+    await S.screenshot({ path: path.join(OUT, '15-one-phone-languages.png') });
+    await S.keyboard.press('Escape');
+    await S.locator('.who-btn.me').click();
+    await S.evaluate(() => window.tolmacs.setProvider('gemini'));
+    const huHint = (await solo()).label;
+    check('One phone: the Hungarian side gets its hint in Hungarian', /beszélj magyar nyelven/.test(huHint), huHint);
+    const gStart = log.length;
+    const r4 = await soloTurn(3200);
+    check('One phone: Hungarian → Italian, then the Italian side (hint in Italian)', r4.turn.status === 'done' && r4.turn.srcLang === 'hu' && r4.turn.tgtLang === 'it' && r4.turn.hasAudio && r4.side === 'other' && /parla in italiano/.test(r4.label), `"${r4.turn.translation}" label=${r4.label}`);
+    check('One phone: the Hungarian speaker sounds male in Italian (Charon)', /gemini token .*target=it voice=Charon/.test(log.slice(gStart).join('\n')));
+    await sleep(800);
+    await S.screenshot({ path: path.join(OUT, '16-one-phone-hu-it.png') });
+
     await S.evaluate(() => window.tolmacs.setMode('two'));
-    await S.waitForSelector('.panel.partner');
+    await S.waitForSelector('.who-pill');
     const back = await S.evaluate(() => ({ room: Boolean(window.tolmacs.room), mode: window.tolmacs.state.settings.mode }));
     check('Switching back to two phones starts the link again', back.room && back.mode === 'two');
     await ctx.close();

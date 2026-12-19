@@ -6,6 +6,7 @@ import { randomCode } from './lib/util';
 import { Lobby } from './components/Lobby';
 import { Live } from './components/Live';
 import { Solo } from './components/Solo';
+import '@fontsource-variable/inter-tight';
 import './styles.css';
 
 // Room comes from the URL (/r/<code>); opening the bare site creates a new room.

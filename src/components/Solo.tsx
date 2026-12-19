@@ -1,110 +1,96 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { Conversation, SoloSide } from '../lib/conversation';
 import { useStore } from '../lib/store';
 import { pairSupport } from '../lib/languages';
-import { langName, t, uiFor, type Ui } from '../lib/i18n';
-import { Icon, Segmented } from './ui';
-import { MicButton, providerOptionsFor, TurnCard } from './Live';
-import { SettingsSheet } from './Sheets';
+import { langName, langTitle, t, uiFor, type Ui } from '../lib/i18n';
+import { Icon } from './ui';
+import { Captions, Dock, ModelSwitch, Toast, useVoiceLevel } from './Live';
+import { LanguagesSheet, SettingsSheet } from './Sheets';
 
 const SIDES: SoloSide[] = ['me', 'other'];
 
 const intro = (ui: Ui) =>
-  t(ui, 'Put the phone between you. Tap the mic, speak, then tap again: the phone says it out loud in the other language and writes it here. Then it is the other person’s turn.');
+  t(ui, 'Put the phone between you. Tap Talk, speak, then tap again: the phone says it out loud in the other language and writes it here. Then it is the other person’s turn.');
 
-/** One phone shared by two people: a chat, a toggle for who speaks, and one mic button. */
+/** One phone shared by two people: captions, a switch for who speaks, and one Talk button. */
 export function Solo({ conv }: { conv: Conversation }) {
   const s = useStore(conv.store);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sheet, setSheet] = useState<null | 'settings' | 'langs'>(null);
   const ui = uiFor(s.settings.lang);
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const langs = { me: conv.sideLanguage('me'), other: conv.sideLanguage('other') };
   const side = s.soloSide;
   const speaker = langs[side];
   const listener = langs[side === 'me' ? 'other' : 'me'];
-  // Hints under the mic speak to whoever's turn it is, in their language.
+  // The line above the Talk button speaks to whoever's turn it is, in their language.
   const speakerUi = uiFor(speaker.id);
   const support = pairSupport(s.provider, speaker, listener, s.settings.palabraModel, speakerUi);
   const busy = s.mic !== 'idle';
   const turns = s.turns.filter((x) => x.side);
   const intros = [...new Set([uiFor(langs.me.id), uiFor(langs.other.id)])];
-
-  const listRef = useRef<HTMLDivElement>(null);
-  const last = turns[turns.length - 1];
-  const key = last ? `${last.id}:${last.source.length}:${last.translation.length}:${last.status}` : '';
-  useLayoutEffect(() => {
-    const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [key]);
+  const levelRef = useVoiceLevel(conv);
 
   return (
-    <div className="live solo">
-      <header className="topbar">
-        <div className="brand">
-          <span className="logo sm" aria-hidden>
-            <span />
-            <span />
-          </span>
-        </div>
-        <Segmented ariaLabel={T('Translation model')} value={s.provider} options={providerOptionsFor(conv, s.provider, T)} onChange={(v) => conv.setProvider(v)} />
-        <div className="top-actions">
-          <button type="button" className="icon-btn" onClick={() => setSettingsOpen(true)} aria-label={T('Settings')}>
-            <Icon name="settings" />
-          </button>
-        </div>
+    <div className={`app solo glow-${side} ${busy ? 'busy' : ''}`} ref={levelRef}>
+      <div className="glow" aria-hidden />
+      <header className="top">
+        <button type="button" className="pair-btn" onClick={() => setSheet('langs')} aria-label={`${T('Languages')}: ${langTitle(langs.me, ui)} ⇄ ${langTitle(langs.other, ui)}`}>
+          <b className="me">{langs.me.id.toUpperCase()}</b>
+          <Icon name="swap" size={16} />
+          <b className="other">{langs.other.id.toUpperCase()}</b>
+        </button>
+        <ModelSwitch conv={conv} ui={ui} />
       </header>
 
-      <section className="panel chat" aria-label={T('Conversation')}>
-        <div className="panel-body" ref={listRef}>
-          {turns.length === 0 ? (
-            <div className="solo-intro">
-              <div className="pair" aria-hidden>
-                {langs.me.flag} ⇄ {langs.other.flag}
-              </div>
-              {intros.map((u) => (
-                <p key={u}>{intro(u)}</p>
-              ))}
-            </div>
-          ) : (
-            turns.map((x) => (
-              <div key={x.id} className={`bubble ${x.side}`}>
-                <TurnCard turn={x} conv={conv} ui={ui} perspective="solo" />
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-
-      <section className={`panel solo-controls side-${side}`}>
-        <div className="who-toggle" role="radiogroup" aria-label={T('Who is speaking?')}>
-          {SIDES.map((sd) => (
-            <button
-              key={sd}
-              type="button"
-              role="radio"
-              aria-checked={side === sd}
-              className={`who-btn ${sd} ${side === sd ? 'on' : ''}`}
-              disabled={busy}
-              onClick={() => conv.setSoloSide(sd)}
-            >
-              <span className="flag" aria-hidden>
-                {langs[sd].flag}
-              </span>
-              {langs[sd].native}
-            </button>
+      <Captions conv={conv} ui={ui} turns={turns} perspective="solo">
+        <div className="solo-intro">
+          <p className="pair-big" aria-hidden>
+            <span className="me">{langs.me.native}</span>
+            <span className="other">{langs.other.native}</span>
+          </p>
+          {intros.map((u) => (
+            <p key={u} className="stage-hint sm" lang={u}>
+              {intro(u)}
+            </p>
           ))}
         </div>
-        {support.notes.length ? <p className="note">{support.notes.join(' ')}</p> : null}
-        <MicButton conv={conv} ui={speakerUi} tone={side} idleLabel={t(speakerUi, 'Tap the mic and speak {lang}', { lang: langName(speaker, speakerUi) })} />
-      </section>
+      </Captions>
 
-      {s.toast ? (
-        <div className={`toast ${s.toast.kind}`} role="status" onClick={() => conv.dismissToast()}>
-          {s.toast.text}
-        </div>
-      ) : null}
+      <Dock
+        conv={conv}
+        ui={ui}
+        hintUi={speakerUi}
+        tone={side}
+        notes={support.notes}
+        idleLabel={t(speakerUi, 'Tap Talk and speak {lang}', { lang: langName(speaker, speakerUi) })}
+        left={
+          <div className="who-toggle" role="radiogroup" aria-label={T('Who is speaking?')}>
+            {SIDES.map((sd) => (
+              <button
+                key={sd}
+                type="button"
+                role="radio"
+                aria-checked={side === sd}
+                aria-label={langs[sd].native}
+                className={`who-btn ${sd} ${side === sd ? 'on' : ''}`}
+                disabled={busy}
+                onClick={() => conv.setSoloSide(sd)}
+              >
+                {langs[sd].id.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        }
+        right={
+          <button type="button" className="round-btn" onClick={() => setSheet('settings')} aria-label={T('Settings')}>
+            <Icon name="settings" />
+          </button>
+        }
+      />
 
-      <SettingsSheet conv={conv} ui={ui} open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <Toast conv={conv} />
+      <SettingsSheet conv={conv} ui={ui} open={sheet === 'settings'} onClose={() => setSheet(null)} onLanguages={() => setSheet('langs')} />
+      <LanguagesSheet conv={conv} ui={ui} open={sheet === 'langs'} onClose={() => setSheet(null)} />
     </div>
   );
 }

@@ -1,15 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { practiceName, type Conversation, type Scenario, type SoloSide, type Turn } from '../lib/conversation';
 import { useStore } from '../lib/store';
 import { getLanguage, pairSupport, PROVIDERS, type ProviderId } from '../lib/languages';
 import { formatSeconds } from '../lib/util';
-import { langName, linkLabels, t, uiFor, type Ui } from '../lib/i18n';
-import { Icon, QR, Segmented } from './ui';
-import { InviteSheet, SettingsSheet } from './Sheets';
+import { langName, langTitle, linkLabels, t, uiFor, type Ui } from '../lib/i18n';
+import { Bars, Icon, QR, Segmented } from './ui';
+import { InviteSheet, LanguagesSheet, SettingsSheet } from './Sheets';
 
 /** Writes a 0..1 level into the CSS variable --lvl of the element, every animation frame. */
-export function useLevel(read: () => number) {
-  const ref = useRef<HTMLDivElement>(null);
+export function useLevel<E extends HTMLElement = HTMLDivElement>(read: () => number) {
+  const ref = useRef<E>(null);
   useEffect(() => {
     let raf = 0;
     let smooth = 0;
@@ -25,21 +25,23 @@ export function useLevel(read: () => number) {
   return ref;
 }
 
-const SCENARIOS: { id: Scenario; icon: string; label: string }[] = [
-  { id: 'cafe', icon: '☕', label: 'Café' },
-  { id: 'taxi', icon: '🚕', label: 'Taxi' },
-  { id: 'hotel', icon: '🏨', label: 'Hotel' },
-  { id: 'chat', icon: '👋', label: 'Chat' },
+/** The loudest of my microphone (while I talk) and the translation playing on this phone. */
+export function useVoiceLevel(conv: Conversation) {
+  return useLevel(useRef(() => Math.max(conv.mic.active ? conv.mic.level : 0, conv.player.level())).current);
+}
+
+const SCENARIOS: { id: Scenario; label: string }[] = [
+  { id: 'cafe', label: 'Café' },
+  { id: 'taxi', label: 'Taxi' },
+  { id: 'hotel', label: 'Hotel' },
+  { id: 'chat', label: 'Chat' },
 ];
 
-function initials(name: string, fallback: string) {
-  const n = name.trim();
-  return (n ? n[0] : fallback).toUpperCase();
-}
+type SheetName = null | 'settings' | 'invite' | 'langs';
 
 export function Live({ conv }: { conv: Conversation }) {
   const s = useStore(conv.store);
-  const [sheet, setSheet] = useState<null | 'settings' | 'invite'>(null);
+  const [sheet, setSheet] = useState<SheetName>(null);
   const me = getLanguage(s.settings.lang);
   const ui = uiFor(s.settings.lang);
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
@@ -49,144 +51,144 @@ export function Live({ conv }: { conv: Conversation }) {
   const practice = !s.partnerOnline ? s.practice : null;
   const partnerName = practice ? practiceName(practice.lang, ui) : s.partner?.name || '';
   const partnerLang = practice ? getLanguage(practice.lang) : s.partner ? getLanguage(s.partner.lang) : null;
-  const myTurns = s.turns.filter((t) => t.mine);
-  const partnerTurns = s.turns.filter((t) => !t.mine);
-  const partnerSpeaking = s.partnerTurnLive || s.playing;
-
-  const providerOptions = providerOptionsFor(conv, s.provider, T);
-
-  const linkText = linkLabels(ui);
-  let partnerStatus = linkText[s.link];
-  if (s.link === 'connected') partnerStatus = partnerSpeaking ? T('Speaking…') : T('Listening');
-  if (practice) partnerStatus = practice.status === 'thinking' ? T('Thinking…') : practice.status === 'speaking' || partnerSpeaking ? T('Speaking…') : T('Listening');
+  const partnerSpeaking = s.partnerTurnLive || (s.playing && !s.turns[s.turns.length - 1]?.mine);
+  const speaking = s.mic !== 'idle' ? 'me' : partnerSpeaking ? 'them' : 'none';
+  const levelRef = useVoiceLevel(conv);
   const practiceLang = getLanguage(s.settings.practiceLang);
+  const linkText = linkLabels(ui);
+  const online = s.partnerOnline || Boolean(practice);
+
+  let pillDot: string = s.link;
+  if (online) pillDot = partnerSpeaking || practice?.status === 'speaking' ? 'speaking' : 'connected';
+  // The pill: who I'm talking with and their language (the practice partner: its scene), or the invite.
+  // Kept short: the top bar shares its width with the model switch.
+  let pillName = online ? partnerName || T('Partner') : T('Invite');
+  let pillSub = linkText[s.link];
+  if (practice) {
+    pillName = langTitle(getLanguage(practice.lang), ui);
+    pillSub = T(SCENARIOS.find((x) => x.id === practice.scenario)?.label ?? '');
+  }
+  else if (online && partnerLang) pillSub = langTitle(partnerLang, ui);
+
+  // What the line above the Talk button says while I'm not talking.
+  let idleLabel: string | undefined;
+  if (practice?.status === 'thinking') idleLabel = T('{name} is thinking…', { name: partnerName });
+  else if (partnerSpeaking && online) idleLabel = T('{name} is talking — you hear it in {lang}', { name: partnerName || T('Your partner'), lang: langName(me, ui) });
+
+  const notes = [...support.notes];
+  if (s.partnerOnline && s.partner?.lang === s.settings.lang) notes.push(T('You both chose {lang}. One of you should pick another language.', { lang: langName(me, ui) }));
 
   return (
-    <div className="live">
-      <header className="topbar">
-        <div className="brand">
-          <span className="logo sm" aria-hidden>
-            <span />
-            <span />
-          </span>
-          <span className={`link-dot ${s.link}`} title={linkText[s.link]} />
-        </div>
-        <Segmented ariaLabel={T('Translation model')} value={s.provider} options={providerOptions} onChange={(v) => conv.setProvider(v)} />
-        <div className="top-actions">
-          <button type="button" className="icon-btn" onClick={() => setSheet('invite')} aria-label={T('Invite partner')}>
-            <Icon name="share" />
+    <div className={`app two glow-${speaking}`} ref={levelRef}>
+      <div className="glow" aria-hidden />
+      <header className="top">
+        <div className="pill-wrap">
+          <button type="button" className="who-pill" onClick={() => setSheet('invite')} aria-label={practice ? `${partnerName} · ${pillSub}` : online ? `${pillName} · ${pillSub} — ${T('Invite partner')}` : `${T('Invite partner')} — ${pillSub}`}>
+            <span className={`dot ${pillDot}`} aria-hidden />
+            <span className="pill-text">
+              <span className="pill-name">{pillName}</span>
+              <span className="pill-sub">
+                {practice ? <span className="ai-badge">{T('AI')}</span> : null}
+                {pillSub}
+              </span>
+            </span>
           </button>
-          <button type="button" className="icon-btn" onClick={() => setSheet('settings')} aria-label={T('Settings')}>
-            <Icon name="settings" />
-          </button>
-        </div>
-      </header>
-
-      <section className={`panel partner ${partnerSpeaking ? 'speaking' : ''}`} aria-label={T('Your partner')}>
-        <div className="panel-head">
-          <div className="avatar partner-av">{practice ? partnerLang?.flag : initials(partnerName, partnerLang?.flag ?? '?')}</div>
-          <div className="who">
-            <div className="name">
-              {partnerName || T('Partner')}
-              {practice ? <span className="ai-badge">{T('AI')}</span> : null}
-            </div>
-            <div className="sub">
-              {partnerLang ? `${partnerLang.flag} ${partnerLang.native} · ${partnerStatus}` : partnerStatus}
-            </div>
-          </div>
-          <IncomingLevel conv={conv} />
           {practice ? (
-            <button type="button" className="icon-btn sm" onClick={() => conv.stopPractice()} aria-label={T('End practice')} title={T('End practice')}>
-              <Icon name="close" size={18} />
+            <button type="button" className="round-btn sm" onClick={() => conv.stopPractice()} aria-label={T('End practice')} title={T('End practice')}>
+              <Icon name="close" size={16} />
             </button>
           ) : null}
         </div>
-        <TurnList turns={partnerTurns} conv={conv} ui={ui} perspective="partner">
-          {practice ? (
-            <p className="empty">{T('{name} is starting the conversation…', { name: partnerName })}</p>
-          ) : !s.partnerOnline && partnerTurns.length === 0 ? (
-            <div className="waiting">
-              <div className="invite-inline">
-                <QR text={conv.inviteUrl()} size={conv.practiceAvailable ? 116 : 136} />
-                <div>
-                  <h3>{T('Invite your partner')}</h3>
-                  <p>{T('Let them scan this code, or send them the link.')}</p>
-                  <button type="button" className="btn btn-sm" onClick={() => setSheet('invite')}>
-                    <Icon name="share" size={18} /> {T('Share link')}
-                  </button>
-                </div>
+        <ModelSwitch conv={conv} ui={ui} />
+      </header>
+
+      <Captions conv={conv} ui={ui} turns={s.turns} perspective="two">
+        {practice ? (
+          <p className="stage-hint">{T('{name} is starting the conversation…', { name: partnerName })}</p>
+        ) : !s.partnerOnline ? (
+          <div className="waiting">
+            <div className="invite-card">
+              <QR text={conv.inviteUrl()} size={128} />
+              <div>
+                <h3>{T('Invite your partner')}</h3>
+                <p>{T('Let them scan this code, or send them the link.')}</p>
+                <button type="button" className="btn btn-sm" onClick={() => setSheet('invite')}>
+                  <Icon name="share" size={18} /> {T('Share link')}
+                </button>
               </div>
-              {conv.practiceAvailable && practiceLang.id !== me.id ? (
-                <div className="practice-offer">
-                  <p>
-                    <b>{T('Or practise first')}</b> {T('with an AI partner ({lang})', { lang: `${practiceLang.flag} ${langName(practiceLang, ui)}` })}
-                  </p>
-                  <div className="chips">
-                    {SCENARIOS.map((sc) => (
-                      <button key={sc.id} type="button" className="chip" onClick={() => conv.startPractice(sc.id)}>
-                        <span className="chip-icon" aria-hidden>
-                          {sc.icon}
-                        </span>
-                        {T(sc.label)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
             </div>
-          ) : (
-            <p className="empty">
-              {T('When {name} talks, you hear it in {lang} and read it here.', { name: partnerName || T('your partner'), lang: `${me.flag} ${langName(me, ui)}` })}
-            </p>
-          )}
-        </TurnList>
-      </section>
-
-      <section className="panel me" aria-label={T('You')}>
-        <div className="panel-head">
-          <div className="avatar me-av">{initials(s.settings.name, me.flag)}</div>
-          <div className="who">
-            <div className="name">{T('You')}{s.settings.name ? ` · ${s.settings.name}` : ''}</div>
-            <button type="button" className="sub link" onClick={() => setSheet('settings')}>
-              {me.flag} {me.native} → {target.flag} {target.native}
-              {!s.partnerOnline ? T(' (practice: you hear it yourself)') : ''}
-            </button>
+            {conv.practiceAvailable && practiceLang.id !== me.id ? (
+              <div className="practice-offer">
+                <p>
+                  <b>{T('Or practise first')}</b> {T('with an AI partner')}
+                </p>
+                <div className="chips">
+                  {SCENARIOS.map((sc) => (
+                    <button key={sc.id} type="button" className="chip" onClick={() => conv.startPractice(sc.id)}>
+                      {T(sc.label)}
+                    </button>
+                  ))}
+                </div>
+                <p className="practice-lang">
+                  {T('AI practice partner speaks')}:{' '}
+                  <button type="button" className="link-btn" onClick={() => setSheet('langs')}>
+                    {langTitle(practiceLang, ui)}
+                  </button>
+                </p>
+              </div>
+            ) : null}
+            <p className="stage-hint sm">{T("Alone for now? Try it: tap Talk, speak, and you'll hear the {target} translation yourself.", { target: langName(target, ui) })}</p>
           </div>
-          <span className="model-chip" title={T('Model used for your next turn')}>
-            {T(support.label)}
-          </span>
-        </div>
-        <TurnList turns={myTurns} conv={conv} ui={ui} perspective="me">
-          <p className="empty">
-            {s.partnerOnline
-              ? T('Tap the mic and speak {me}. {name} hears {target}.', { me: langName(me, ui), name: partnerName || T('Your partner'), target: langName(target, ui) })
-              : practice
-                ? T('Listen to your {lang} partner, then tap the mic and answer in {me}. You hear your {target} translation too.', { lang: langName(target, ui), me: langName(me, ui), target: langName(target, ui) })
-                : T("Alone for now? Try it: tap the mic, speak, and you'll hear the {target} translation yourself.", { target: langName(target, ui) })}
-          </p>
-        </TurnList>
-        <div className="mic-area">
-          {support.notes.length ? <p className="note">{support.notes.join(' ')}</p> : null}
-          {s.partnerOnline && s.partner?.lang === s.settings.lang ? <p className="note warn">{T('You both chose {lang}. Change one language in Settings.', { lang: langName(me, ui) })}</p> : null}
-          <MicButton conv={conv} ui={ui} />
-        </div>
-      </section>
+        ) : (
+          <p className="stage-hint">{T('When {name} talks, you hear it in {lang} and read it here.', { name: partnerName || T('your partner'), lang: langName(me, ui) })}</p>
+        )}
+      </Captions>
 
-      {s.toast ? (
-        <div className={`toast ${s.toast.kind}`} role="status" onClick={() => conv.dismissToast()}>
-          {s.toast.text}
-        </div>
-      ) : null}
+      <Dock
+        conv={conv}
+        ui={ui}
+        notes={notes}
+        idleLabel={idleLabel}
+        left={
+          <button type="button" className="round-btn lang-btn" onClick={() => setSheet('langs')} aria-label={`${T('Languages')}: ${langTitle(me, ui)} → ${langTitle(target, ui)}`}>
+            <b>{me.id.toUpperCase()}</b>
+            <small>{target.id.toUpperCase()}</small>
+          </button>
+        }
+        right={
+          <button type="button" className="round-btn" onClick={() => setSheet('settings')} aria-label={T('Settings')}>
+            <Icon name="settings" />
+          </button>
+        }
+      />
 
-      <SettingsSheet conv={conv} ui={ui} open={sheet === 'settings'} onClose={() => setSheet(null)} />
+      <Toast conv={conv} />
+      <SettingsSheet conv={conv} ui={ui} open={sheet === 'settings'} onClose={() => setSheet(null)} onLanguages={() => setSheet('langs')} onInvite={() => setSheet('invite')} />
       <InviteSheet conv={conv} ui={ui} open={sheet === 'invite'} onClose={() => setSheet(null)} />
+      <LanguagesSheet conv={conv} ui={ui} open={sheet === 'langs'} onClose={() => setSheet(null)} />
     </div>
   );
 }
 
+export function Toast({ conv }: { conv: Conversation }) {
+  const s = useStore(conv.store);
+  return s.toast ? (
+    <div className={`toast ${s.toast.kind}`} role="status" onClick={() => conv.dismissToast()}>
+      {s.toast.text}
+    </div>
+  ) : null;
+}
+
+/** The model switch, small, at the top right. */
+export function ModelSwitch({ conv, ui }: { conv: Conversation; ui: Ui }) {
+  const s = useStore(conv.store);
+  const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
+  return <Segmented size="sm" className="model-seg" ariaLabel={T('Translation model')} value={s.provider} options={providerOptionsFor(conv, s.provider, T)} onChange={(v) => conv.setProvider(v)} />;
+}
+
 /**
- * The model switch. Models without an API key on the server are left out until one is added (if
- * none has a key, all are shown, flagged, so the switch isn't empty).
+ * The model switch's options. Models without an API key on the server are left out until one is
+ * added (if none has a key, all are shown, flagged, so the switch isn't empty).
  */
 export function providerOptionsFor(conv: Conversation, current: ProviderId, T: (en: string, vars?: Record<string, string>) => string) {
   const anyUsable = PROVIDERS.some((p) => conv.isUsable(p.id));
@@ -200,42 +202,49 @@ export function providerOptionsFor(conv: Conversation, current: ProviderId, T: (
   return options;
 }
 
-function IncomingLevel({ conv }: { conv: Conversation }) {
-  const ref = useLevel(useRef(() => conv.player.level()).current);
-  return (
-    <div className="bars" ref={ref} aria-hidden>
-      <span />
-      <span />
-      <span />
-      <span />
-      <span />
-    </div>
-  );
-}
-
-function TurnList(props: { turns: Turn[]; conv: Conversation; ui: Ui; perspective: 'me' | 'partner'; children: React.ReactNode }) {
+/**
+ * The conversation as live captions: the newest sentence large, earlier ones smaller above it
+ * (scroll up for the history). `two`: my words and my partner's translated words; `solo`: one
+ * shared phone, every turn shown as its translation.
+ */
+export function Captions(props: { conv: Conversation; ui: Ui; turns: Turn[]; perspective: 'two' | 'solo'; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = props.turns[props.turns.length - 1];
   const key = last ? `${last.id}:${last.source.length}:${last.translation.length}:${last.status}` : '';
   useLayoutEffect(() => {
     const el = ref.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [key]);
+  }, [key, props.turns.length]);
   return (
-    <div className="panel-body" ref={ref}>
-      {props.turns.length === 0 ? props.children : props.turns.map((t) => <TurnCard key={t.id} turn={t} conv={props.conv} ui={props.ui} perspective={props.perspective} />)}
-    </div>
+    <main className="stage" ref={ref} aria-label={t(props.ui, 'Conversation')}>
+      {props.turns.length === 0 ? (
+        <div className="stage-empty">{props.children}</div>
+      ) : (
+        <div className="caps">
+          {props.turns.map((x, i) => (
+            <Caption key={x.id} turn={x} conv={props.conv} ui={props.ui} perspective={props.perspective} now={i === props.turns.length - 1} />
+          ))}
+        </div>
+      )}
+    </main>
   );
 }
 
-/** `solo`: one shared phone — the translation large (for the listener), the original small below. */
-export function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Conversation; ui: Ui; perspective: 'me' | 'partner' | 'solo' }) {
+function Caption({ turn, conv, ui, perspective, now }: { turn: Turn; conv: Conversation; ui: Ui; perspective: 'two' | 'solo'; now: boolean }) {
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const src = getLanguage(turn.srcLang);
   const tgt = getLanguage(turn.tgtLang);
-  const primary = perspective === 'me' ? turn.source : turn.translation;
-  const secondary = perspective === 'me' ? turn.translation : turn.source;
+  const solo = perspective === 'solo';
+  const who: SoloSide | 'them' = solo ? (turn.side ?? 'me') : turn.mine ? 'me' : 'them';
+  // What this phone's reader needs most is large: the translation, except for my own words on two phones.
+  const primary = !solo && turn.mine ? turn.source : turn.translation;
+  const secondary = !solo && turn.mine ? turn.translation : turn.source;
   const live = turn.status === 'live' || turn.status === 'connecting' || turn.status === 'finishing';
+  let label: string;
+  if (solo) label = T('{lang} speaker', { lang: langName(src, ui) });
+  else if (turn.mine) label = `${T('You')} · ${langTitle(src, ui)}`;
+  else if (turn.practice) label = turn.name;
+  else label = `${turn.name || T('Partner')} · ${langTitle(src, ui)}`;
   const statusText: Record<Turn['status'], string> = {
     connecting: T('connecting…'),
     live: T('live'),
@@ -244,30 +253,38 @@ export function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Co
     error: T('failed'),
   };
   return (
-    <article className={`turn ${turn.status}`}>
-      <p className={`primary ${primary ? '' : 'placeholder'}`}>
-        {perspective === 'solo' && primary ? <span className="flag-lead">{tgt.flag}</span> : null}
-        {primary || (live ? <span className="dots" aria-label={T('waiting')}>
-          <i />
-          <i />
-          <i />
-        </span> : '—')}
+    <article className={`cap ${who} ${now ? 'now' : ''} ${turn.status}`}>
+      <header className="cap-who">
+        <span className="cap-name">{label}</span>
+        {statusText[turn.status] ? <span className={`status s-${turn.status}`}>{statusText[turn.status]}</span> : null}
+      </header>
+      <p className={`cap-text ${primary ? '' : 'placeholder'}`} lang={!solo && turn.mine ? src.id : tgt.id}>
+        {primary ||
+          (live ? (
+            <span className="dots" aria-label={T('waiting')}>
+              <i />
+              <i />
+              <i />
+            </span>
+          ) : (
+            '—'
+          ))}
       </p>
       {secondary ? (
-        <p className="secondary">
-          <span className="tag">{perspective === 'solo' ? src.flag : perspective === 'partner' ? `${src.flag} ${T('original')}` : `${tgt.flag} ${T('they hear')}`}</span> {secondary}
+        <p className="cap-sub" lang={!solo && turn.mine ? tgt.id : src.id}>
+          {!solo && turn.mine ? <span className="tag">{T('They hear ({lang}):', { lang: langName(tgt, ui) })}</span> : null}
+          {secondary}
         </p>
       ) : null}
-      {turn.error ? <p className="turn-error">{turn.error}</p> : null}
-      <footer>
-        <span className={`provider-tag p-${turn.provider}`}>{T(turn.label)}</span>
-        {statusText[turn.status] ? <span className={`status s-${turn.status}`}>{statusText[turn.status]}</span> : null}
-        {turn.metrics?.firstAudioMs !== undefined ? <span title={T('From when you started speaking to the first translated sound')}>⏱ {formatSeconds(turn.metrics.firstAudioMs)}</span> : null}
+      {turn.error ? <p className="cap-error">{turn.error}</p> : null}
+      <footer className="cap-meta">
+        <span>{T(turn.label)}</span>
+        {turn.metrics?.firstAudioMs !== undefined ? <span title={T('From when you started speaking to the first translated sound')}>{T('first sound {s}', { s: formatSeconds(turn.metrics.firstAudioMs) })}</span> : null}
         {turn.metrics?.tailMs ? <span title={T('From pressing stop to the last translated sound')}>{T('tail {s}', { s: formatSeconds(turn.metrics.tailMs) })}</span> : null}
         {turn.phoneVoice ? <span title={T("This model gave text only; the phone's voice read it out")}>{T('phone voice')}</span> : null}
         {turn.hasAudio && conv.canReplay(turn.id) && !live ? (
           <button type="button" className="mini-btn" onClick={() => conv.replayTurn(turn.id)} aria-label={T('Replay translation')}>
-            <Icon name="replay" size={16} /> {T('replay')}
+            <Icon name="replay" size={14} /> {T('replay')}
           </button>
         ) : null}
       </footer>
@@ -276,61 +293,87 @@ export function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Co
 }
 
 /**
- * The mic button: tap to start and tap again to stop, or hold it while talking. `idleLabel` + `tone`:
- * one shared phone — coloured for whoever's turn it is, with the hint in their language.
+ * The floating control bar: a line saying what is happening, then [left] [Talk] [right].
+ * `idleLabel`/`tone`: what the line says while nobody talks, and whose colour the Talk button takes.
  */
-export function MicButton({ conv, ui, idleLabel, tone }: { conv: Conversation; ui: Ui; idleLabel?: string; tone?: SoloSide }) {
-  const T = (en: string) => t(ui, en);
+export function Dock(props: { conv: Conversation; ui: Ui; notes?: string[]; idleLabel?: string; tone?: SoloSide; left: ReactNode; right: ReactNode; hintUi?: Ui }) {
+  const { conv } = props;
   const s = useStore(conv.store);
-  const ref = useLevel(useRef(() => (conv.mic.active ? conv.mic.level : 0)).current);
-  const partnerBusy = s.partnerTurnLive || s.playing || (!s.partnerOnline && s.practice?.status === 'thinking');
-
+  const T = (en: string) => t(props.hintUi ?? props.ui, en);
   let label: string;
   if (s.micError && !conv.mic.active) label = T('Microphone blocked — tap to try again');
   else if (s.mic === 'connecting') label = T('Connecting… you can already talk');
   else if (s.mic === 'live') label = T('Listening — tap when you finish');
   else if (s.mic === 'finishing') label = T('Finishing the translation…');
-  else if (idleLabel) label = idleLabel;
-  else label = T(partnerBusy ? 'Partner is speaking — wait, then tap' : 'Tap to talk · hold for push-to-talk');
+  else label = props.idleLabel ?? T('Tap to talk · hold for push-to-talk');
+  return (
+    <footer className="dock">
+      {props.notes?.length ? <p className="note">{props.notes.join(' ')}</p> : null}
+      <p className="mic-label" aria-live="polite">
+        {label}
+      </p>
+      <div className="bar">
+        {props.left}
+        <MicButton conv={conv} ui={props.hintUi ?? props.ui} tone={props.tone ?? 'me'} />
+        {props.right}
+      </div>
+    </footer>
+  );
+}
 
+/** The Talk button: tap to start and tap again to stop, or hold it while talking. */
+export function MicButton({ conv, ui, tone }: { conv: Conversation; ui: Ui; tone: SoloSide }) {
+  const T = (en: string) => t(ui, en);
+  const s = useStore(conv.store);
   const busy = s.mic !== 'idle';
   const blocked = Boolean(s.micError && !conv.mic.active);
-  const cls = ['mic', s.mic, blocked ? 'blocked' : '', tone && !busy && !blocked ? `tone-${tone}` : ''].join(' ');
+  const cls = ['mic', s.mic, blocked ? 'blocked' : '', `tone-${tone}`].join(' ');
+  let face: ReactNode;
+  if (blocked) face = (
+    <>
+      <Icon name="micOff" size={22} /> {T('Retry')}
+    </>
+  );
+  else if (s.mic === 'finishing') face = <span className="spinner" aria-hidden />;
+  else if (busy) face = (
+    <>
+      <Bars /> {T('Done')}
+    </>
+  );
+  else face = (
+    <>
+      <Icon name="mic" size={22} /> {T('Talk')}
+    </>
+  );
 
   return (
-    <div className="mic-wrap" ref={ref}>
-      <button
-        type="button"
-        className={cls}
-        aria-label={T(busy ? 'Stop talking' : 'Start talking')}
-        aria-pressed={busy}
-        onPointerDown={(e) => {
+    <button
+      type="button"
+      className={cls}
+      aria-label={T(busy ? 'Stop talking' : 'Start talking')}
+      aria-pressed={busy}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        (e.currentTarget as HTMLButtonElement).setPointerCapture?.(e.pointerId);
+        conv.micDown();
+      }}
+      onPointerUp={() => conv.micUp()}
+      onPointerCancel={() => conv.micUp()}
+      onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
           e.preventDefault();
-          (e.currentTarget as HTMLButtonElement).setPointerCapture?.(e.pointerId);
           conv.micDown();
-        }}
-        onPointerUp={() => conv.micUp()}
-        onPointerCancel={() => conv.micUp()}
-        onContextMenu={(e) => e.preventDefault()}
-        onKeyDown={(e) => {
-          if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
-            e.preventDefault();
-            conv.micDown();
-          }
-        }}
-        onKeyUp={(e) => {
-          if (e.key === ' ' || e.key === 'Enter') {
-            e.preventDefault();
-            conv.micUp();
-          }
-        }}
-      >
-        <span className="ring" aria-hidden />
-        <Icon name={busy ? 'stop' : 'mic'} size={38} />
-      </button>
-      <div className="mic-label" aria-live="polite">
-        {label}
-      </div>
-    </div>
+        }
+      }}
+      onKeyUp={(e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          conv.micUp();
+        }
+      }}
+    >
+      {face}
+    </button>
   );
 }

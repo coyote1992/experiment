@@ -339,14 +339,29 @@ export class Conversation {
   }
 
   updateSettings(patch: Partial<Settings>): void {
-    const settings = { ...this.state.settings, ...patch };
-    // Practising into your own language makes no sense: switch the practice language to the usual other side.
-    if (settings.practiceLang === settings.lang) settings.practiceLang = defaultPartnerLanguage(settings.lang);
+    const prev = this.state.settings;
+    const settings = { ...prev, ...patch };
+    // The two sides never speak the same language: picking the other side's language swaps the two.
+    if (settings.practiceLang === settings.lang) {
+      if (patch.practiceLang !== undefined && patch.lang === undefined && prev.practiceLang !== settings.practiceLang) settings.lang = prev.practiceLang;
+      else if (prev.lang !== settings.lang) settings.practiceLang = prev.lang;
+      else settings.practiceLang = defaultPartnerLanguage(settings.lang);
+    }
     this.store.set({ settings });
     saveJSON(SETTINGS_KEY, settings);
-    if (patch.lang !== undefined || patch.name !== undefined) {
+    if (settings.lang !== prev.lang || patch.name !== undefined) {
       this.room?.send({ t: 'profile', name: settings.name, lang: settings.lang });
     }
+    // A practice partner keeps its language: a new practice language (or speaking its language yourself) ends it.
+    const p = this.state.practice;
+    if (p && (settings.practiceLang !== prev.practiceLang || settings.lang === p.lang)) this.stopPractice();
+  }
+
+  /** One phone: the two people swap languages (whoever's turn it is keeps it). */
+  swapLanguages(): void {
+    const { lang, practiceLang } = this.state.settings;
+    this.updateSettings({ lang: practiceLang, practiceLang: lang });
+    if (!this.active) this.store.set((s) => ({ soloSide: s.soloSide === 'me' ? 'other' : 'me' }));
   }
 
   setProvider(id: ProviderId): void {
@@ -1037,7 +1052,7 @@ function toCaptureRate(pcm: Int16Array, rate: number): Int16Array {
 
 function micErrorText(err: unknown, ui: Ui): string {
   const name = (err as { name?: string })?.name;
-  if (name === 'NotAllowedError' || name === 'SecurityError') return t(ui, 'Microphone access is blocked. Allow it in the browser settings, then tap the mic.');
+  if (name === 'NotAllowedError' || name === 'SecurityError') return t(ui, 'Microphone access is blocked. Allow it in the browser settings, then tap Talk.');
   if (name === 'NotFoundError') return t(ui, 'No microphone found.');
   if (!window.isSecureContext) return t(ui, 'The microphone needs HTTPS.');
   return t(ui, 'Microphone error: {message}', { message: (err as Error)?.message ?? String(err) });

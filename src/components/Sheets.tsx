@@ -2,8 +2,8 @@ import { useState } from 'react';
 import type { Conversation } from '../lib/conversation';
 import { useStore } from '../lib/store';
 import { getLanguage, PROVIDERS, type VoiceChoice } from '../lib/languages';
-import { Icon, LanguageSelect, QR, Segmented, Sheet, Toggle } from './ui';
-import { langName, linkLabels, t, type Ui } from '../lib/i18n';
+import { Icon, LangPicker, QR, Segmented, Sheet, Toggle } from './ui';
+import { langName, langTitle, linkLabels, t, type Ui } from '../lib/i18n';
 
 export function InviteSheet({ conv, ui, open, onClose }: { conv: Conversation; ui: Ui; open: boolean; onClose: () => void }) {
   const T = (en: string) => t(ui, en);
@@ -52,7 +52,65 @@ export function InviteSheet({ conv, ui, open, onClose }: { conv: Conversation; u
   );
 }
 
-export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation; ui: Ui; open: boolean; onClose: () => void }) {
+/**
+ * Who speaks what. Two phones: my language (my partner picks theirs on their phone) and, while I'm
+ * alone, the AI practice partner's. One phone: the two people's languages, any two of them.
+ */
+export function LanguageFields({ conv, ui, lobby }: { conv: Conversation; ui: Ui; lobby?: boolean }) {
+  const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
+  const s = useStore(conv.store);
+  const set = conv.updateSettings.bind(conv);
+  const solo = s.settings.mode === 'one';
+  const busy = s.mic !== 'idle';
+  if (solo) {
+    return (
+      <div className="lang-fields">
+        <div className="field">
+          <span className="field-label">{T('I speak')}</span>
+          <LangPicker name="lang" label={T('I speak')} ui={ui} value={s.settings.lang} onChange={(lang) => set({ lang })} />
+        </div>
+        <button type="button" className="swap-btn" onClick={() => conv.swapLanguages()} disabled={busy}>
+          <Icon name="swap" size={18} /> {T('Swap')}
+        </button>
+        <div className="field">
+          <span className="field-label">{T('The other person speaks')}</span>
+          <LangPicker name="other-lang" tone="other" label={T('The other person speaks')} ui={ui} value={s.settings.practiceLang} onChange={(practiceLang) => set({ practiceLang })} />
+        </div>
+      </div>
+    );
+  }
+  const partner = s.partnerOnline && s.partner ? s.partner : null;
+  return (
+    <div className="lang-fields">
+      <div className="field">
+        <span className="field-label">{T('I speak')}</span>
+        <LangPicker name="lang" label={T('I speak')} ui={ui} value={s.settings.lang} onChange={(lang) => set({ lang })} />
+        {lobby ? null : partner ? (
+          <small>{T('{name} speaks {lang} and picks it on their own phone.', { name: partner.name || T('Your partner'), lang: langName(getLanguage(partner.lang), ui) })}</small>
+        ) : (
+          <small>{T('Your partner picks their language on their own phone.')}</small>
+        )}
+      </div>
+      {!lobby && !partner && conv.practiceAvailable ? (
+        <div className="field">
+          <span className="field-label">{T('AI practice partner speaks')}</span>
+          <LangPicker name="practice-lang" tone="other" label={T('AI practice partner speaks')} ui={ui} value={s.settings.practiceLang} disabled={[s.settings.lang]} onChange={(practiceLang) => set({ practiceLang })} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function LanguagesSheet({ conv, ui, open, onClose }: { conv: Conversation; ui: Ui; open: boolean; onClose: () => void }) {
+  return (
+    <Sheet open={open} onClose={onClose} ui={ui} title={t(ui, 'Languages')}>
+      <LanguageFields conv={conv} ui={ui} />
+    </Sheet>
+  );
+}
+
+export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean; onClose: () => void; onLanguages: () => void; onInvite?: () => void }) {
+  const { conv, ui, open, onClose } = props;
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const s = useStore(conv.store);
   const set = conv.updateSettings.bind(conv);
@@ -60,8 +118,9 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
   const cfg = s.config;
   const solo = s.settings.mode === 'one';
   // The two people of this conversation, by the language they speak: me and the other side.
-  const other = conv.targetLanguage();
-  const voiceLangs = [getLanguage(s.settings.lang), ...(other.id !== s.settings.lang ? [other] : [])];
+  const mine = getLanguage(s.settings.lang);
+  const other = solo ? getLanguage(s.settings.practiceLang) : conv.targetLanguage();
+  const voiceLangs = [mine, ...(other.id !== mine.id ? [other] : [])];
 
   return (
     <Sheet open={open} onClose={onClose} ui={ui} title={T('Settings')}>
@@ -73,8 +132,8 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
             value={s.settings.mode}
             onChange={(mode) => conv.setMode(mode)}
             options={[
-              { value: 'two', label: `📱📱 ${T('Two phones')}` },
-              { value: 'one', label: `📱 ${T('One phone')}` },
+              { value: 'two', label: T('Two phones') },
+              { value: 'one', label: T('One phone') },
             ]}
           />
           <small>
@@ -86,25 +145,29 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
       </section>
 
       <section className="group">
-        <h3>{T('You')}</h3>
-        <div className="field">
-          <label htmlFor="s-lang">{T('I speak')}</label>
-          <LanguageSelect id="s-lang" ui={ui} value={s.settings.lang} onChange={(lang) => set({ lang })} />
-        </div>
-        <div className="field">
-          <label htmlFor="s-name">{T('Name')}</label>
-          <input id="s-name" className="input" value={s.settings.name} maxLength={24} onChange={(e) => set({ name: e.target.value })} />
-        </div>
-        <div className="field">
-          <label htmlFor="s-practice">{T(solo ? 'The other person speaks' : 'Practice language (used while you are alone)')}</label>
-          <LanguageSelect id="s-practice" ui={ui} value={s.settings.practiceLang} onChange={(practiceLang) => set({ practiceLang })} />
-        </div>
+        <h3>{T('Languages')}</h3>
+        <button type="button" className="row-btn" onClick={props.onLanguages}>
+          <span>
+            {langTitle(mine, ui)} {solo ? '⇄' : '→'} {langTitle(other, ui)}
+          </span>
+          <span className="row-btn-go">{T('Change')}</span>
+        </button>
       </section>
+
+      {solo ? null : (
+        <section className="group">
+          <h3>{T('You')}</h3>
+          <div className="field">
+            <label htmlFor="s-name">{T('Name')}</label>
+            <input id="s-name" className="input" value={s.settings.name} maxLength={24} onChange={(e) => set({ name: e.target.value })} />
+          </div>
+        </section>
+      )}
 
       <section className="group">
         <h3>{T('Talking')}</h3>
         <small className="field-note">
-          {T(solo ? 'Tap the mic, speak, tap again. Or hold it while you talk.' : 'Tap the mic, speak, tap again. Or hold it while you talk. Translation streams while you speak.')}
+          {T(solo ? 'Tap Talk, speak, tap again. Or hold it while you talk.' : 'Tap Talk, speak, tap again. Or hold it while you talk. Translation streams while you speak.')}
         </small>
         {solo ? null : <Toggle checked={s.settings.monitor} onChange={(monitor) => set({ monitor })} label={T('Hear my own translation too')} hint={T('Normally only your partner hears it.')} />}
       </section>
@@ -113,7 +176,7 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
         <h3>{T('Voices')}</h3>
         {voiceLangs.map((l) => (
           <div className="field" key={l.id}>
-            <label>{T("{lang} speaker's voice", { lang: `${l.flag} ${langName(l, ui)}` })}</label>
+            <label>{T("{lang} speaker's voice", { lang: langName(l, ui) })}</label>
             <Segmented
               size="sm"
               value={conv.voiceFor(l.id)}
@@ -131,10 +194,10 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
 
       <section className="group">
         <h3>{T('Models')}</h3>
-
         <div className="field">
           <label>{T('Palabra model')}</label>
           <Segmented
+            size="sm"
             value={s.settings.palabraModel}
             onChange={(palabraModel) => set({ palabraModel })}
             options={[
@@ -166,26 +229,33 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
 
       <section className="group">
         <h3>{T('Connection')}</h3>
-        <p className="kv">
-          <span>{T('Phone link')}</span>
-          <b>
-            {linkLabels(ui)[s.link]}
-            {s.rtt !== null && s.link === 'connected' ? ` · ${s.rtt} ms` : ''}
-          </b>
-        </p>
+        {solo ? null : (
+          <>
+            <p className="kv">
+              <span>{T('Phone link')}</span>
+              <b>
+                {linkLabels(ui)[s.link]}
+                {s.rtt !== null && s.link === 'connected' ? ` · ${s.rtt} ms` : ''}
+              </b>
+            </p>
+            <div className="row">
+              {props.onInvite ? (
+                <button type="button" className="btn btn-sm" onClick={props.onInvite}>
+                  <Icon name="invite" size={18} /> {T('Invite partner')}
+                </button>
+              ) : null}
+              <button type="button" className="btn btn-sm" onClick={() => conv.sendChime()}>
+                <Icon name="bell" size={18} /> {T('Send test sound')}
+              </button>
+            </div>
+          </>
+        )}
         <div className="row">
-          <button type="button" className="btn btn-sm" onClick={() => conv.sendChime()}>
-            <Icon name="bell" size={18} /> {T('Send test sound')}
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${s.provider === 'echo' ? 'btn-primary' : ''}`}
-            onClick={() => conv.setProvider(s.provider === 'echo' ? 'gemini' : 'echo')}
-          >
+          <button type="button" className={`btn btn-sm ${s.provider === 'echo' ? 'btn-primary' : ''}`} onClick={() => conv.setProvider(s.provider === 'echo' ? 'gemini' : 'echo')}>
             {T(s.provider === 'echo' ? 'Leave test mode' : 'Test mode (no AI)')}
           </button>
         </div>
-        <small>{T('Test mode sends your voice untranslated to the other phone — handy to check headphones and the link without using credits.')}</small>
+        <small>{T(solo ? 'Test mode plays your voice back untranslated — handy to check the sound without using credits.' : 'Test mode sends your voice untranslated to the other phone — handy to check headphones and the link without using credits.')}</small>
         {cfg?.access.required ? (
           <form
             className="field"

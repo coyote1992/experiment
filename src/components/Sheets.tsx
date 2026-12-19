@@ -58,7 +58,7 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
   const set = conv.updateSettings.bind(conv);
   const [code, setCode] = useState(conv.api.accessCode);
   const cfg = s.config;
-  // The two languages of this conversation: mine and the other side's.
+  // The two people of this conversation, by the language they speak: me and the other side.
   const other = conv.targetLanguage();
   const voiceLangs = [getLanguage(s.settings.lang), ...(other.id !== s.settings.lang ? [other] : [])];
 
@@ -136,7 +136,7 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
         <h3>{T('Voices')}</h3>
         {voiceLangs.map((l) => (
           <div className="field" key={l.id}>
-            <label>{T('{lang} voice', { lang: `${l.flag} ${langName(l, ui)}` })}</label>
+            <label>{T("{lang} speaker's voice", { lang: `${l.flag} ${langName(l, ui)}` })}</label>
             <Segmented
               size="sm"
               value={conv.voiceFor(l.id)}
@@ -149,7 +149,7 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
             />
           </div>
         ))}
-        <small className="field-note">{T('Applies to every model and to both phones. "Like the speaker": Gemini copies the voice of whoever talks, Qwen clones it, Palabra picks a matching higher or lower voice.')}</small>
+        <small className="field-note">{T('How each person sounds in the other language, with every model and on both phones. "Like the speaker": Gemini copies the real voice, Qwen clones it, Palabra picks a matching higher or lower voice.')}</small>
       </section>
 
       <section className="group">

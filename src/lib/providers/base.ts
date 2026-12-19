@@ -21,7 +21,7 @@ export interface SessionOptions {
   source: Language;
   target: Language;
   support: PairSupport;
-  /** Voice of the translated speech (the listener's language). */
+  /** Voice of the translated speech (follows the speaker: their language's voice setting). */
   voice: VoiceChoice;
   api: ApiClient;
 }

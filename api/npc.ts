@@ -38,8 +38,8 @@ const LANGS: Record<string, { name: string; city: string }> = {
 
 const ROLES: Record<Scenario, (city: string) => string> = {
   cafe: (city) => `who works at a small, busy café in ${city}. The other person is a customer who has just sat down`,
-  taxi: (city) => `a chatty taxi driver in ${city}. The other person has just got into your taxi`,
-  hotel: (city) => `a receptionist at a mid-sized hotel in ${city}. The other person is a guest arriving to check in`,
+  taxi: (city) => `who drives a taxi in ${city} and likes to chat. The other person has just got into your taxi`,
+  hotel: (city) => `who works at the reception of a mid-sized hotel in ${city}. The other person is a guest arriving to check in`,
   chat: (city) => `who lives in ${city}. You have just met the other person, a visitor, at a friend's dinner party and you are curious about them`,
 };
 
@@ -115,9 +115,9 @@ function pcmFrom(b64: string[], fallbackRate: number): { pcm: Buffer; rate: numb
   return { pcm: Buffer.concat(parts), rate };
 }
 
-function clean(text: string, name: string): string {
+function clean(text: string): string {
   return text
-    .replace(/^\s*\*{0,2}[\p{L} ]{1,20}\*{0,2}\s*:\s*/u, (m) => (m.toLowerCase().includes(name.toLowerCase()) ? '' : m))
+    .replace(/^\s*\*{0,2}(You|Me|Partner)\*{0,2}\s*:\s*/i, '')
     .replace(/\([^)]*\)|\*[^*]*\*/g, ' ')
     .replace(/^["'“”„«»\s]+|["'“”„«»\s]+$/g, '')
     .replace(/\s+/g, ' ')
@@ -130,11 +130,10 @@ export async function POST(request: Request): Promise<Response> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return json({ error: 'The practice partner needs GEMINI_API_KEY in Vercel → Settings → Environment Variables.', code: 'not_configured' }, 503);
 
-  const body = (await request.json().catch(() => ({}))) as { lang?: unknown; name?: unknown; gender?: unknown; scenario?: unknown; history?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { lang?: unknown; gender?: unknown; scenario?: unknown; history?: unknown };
   const lang = typeof body.lang === 'string' && LANGS[body.lang] ? body.lang : null;
   if (!lang) return json({ error: 'This language has no practice partner yet' }, 400);
   const gender = body.gender === 'male' ? 'male' : 'female';
-  const name = typeof body.name === 'string' && /^[\p{L} .'-]{1,20}$/u.test(body.name) ? body.name : 'Alex';
   const scenario: Scenario = typeof body.scenario === 'string' && body.scenario in ROLES ? (body.scenario as Scenario) : 'chat';
   const history: Line[] = (Array.isArray(body.history) ? body.history : [])
     .filter((l): l is Line => !!l && typeof l === 'object' && (l.who === 'npc' || l.who === 'user') && typeof l.text === 'string')
@@ -143,16 +142,16 @@ export async function POST(request: Request): Promise<Response> {
 
   const { name: langName, city } = LANGS[lang];
   const system = [
-    `You are ${name}, a ${gender === 'female' ? 'woman' : 'man'} ${ROLES[scenario](city)}.`,
+    `You are a ${gender === 'female' ? 'woman' : 'man'} ${ROLES[scenario](city)}.`,
     `You speak only ${langName}. The other person does not speak ${langName}; a live interpreter app on their phone translates between you, so what you hear from them is a machine translation and may sound a little odd.`,
     `Reply with ONE short spoken line: one or two sentences, at most 25 words, in natural everyday ${langName}.`,
     'Write only the words you say: no name prefix, no quotation marks, no emojis, no stage directions, no translation.',
-    'Keep the conversation going: now and then ask a simple question. If what they said makes no sense, politely ask them to say it again. Stay in your role.',
+    'Keep the conversation going: now and then ask a simple question. If what they said makes no sense, politely ask them to say it again. Stay in your role. If they ask your name, make up a common local one.',
   ].join('\n');
-  const transcript = history.map((l) => `${l.who === 'npc' ? name : 'Them'}: ${l.text}`).join('\n');
+  const transcript = history.map((l) => `${l.who === 'npc' ? 'You' : 'Them'}: ${l.text}`).join('\n');
   const input = transcript
-    ? `Conversation so far:\n${transcript}\n\nWrite ${name}'s next line.`
-    : `They have just arrived. Greet them and start the conversation. Write ${name}'s first line.`;
+    ? `Conversation so far:\n${transcript}\n\nWrite your next line.`
+    : 'They have just arrived. Greet them and start the conversation. Write your first line.';
 
   const textModels = [process.env.NPC_MODEL, 'gemini-helium', 'gemini-3.8-flash'].filter((m): m is string => Boolean(m));
   const ttsModels = [process.env.NPC_TTS_MODEL, 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'].filter((m): m is string => Boolean(m));
@@ -178,7 +177,6 @@ export async function POST(request: Request): Promise<Response> {
       outputs(steps, 'text')
         .map((c) => c.text ?? '')
         .join(' '),
-      name,
     );
   } catch (err) {
     return json({ error: `Could not write a reply (${(err as Error).message})` }, 502);

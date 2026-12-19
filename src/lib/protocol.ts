@@ -4,8 +4,8 @@ export type Voices = Record<string, VoiceChoice>;
 
 /** Messages exchanged directly between the two phones (WebRTC data channel). */
 export type PeerMessage =
-  | { t: 'hello'; v: 1; deviceId: string; name: string; lang: string; provider: ProviderId; providerTs: number; voices?: Voices; voicesTs?: number }
-  | { t: 'voices'; voices: Voices; ts: number }
+  | { t: 'hello'; v: 1; deviceId: string; name: string; lang: string; provider: ProviderId; providerTs: number; speakerVoices?: Voices; speakerVoicesTs?: number }
+  | { t: 'speakerVoices'; voices: Voices; ts: number }
   | { t: 'profile'; name: string; lang: string }
   | { t: 'provider'; id: ProviderId; ts: number }
   | {

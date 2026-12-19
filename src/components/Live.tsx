@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Conversation, Scenario, Turn } from '../lib/conversation';
+import { practiceName, type Conversation, type Scenario, type Turn } from '../lib/conversation';
 import { useStore } from '../lib/store';
 import { getLanguage, pairSupport, PROVIDERS, type ProviderId } from '../lib/languages';
 import { formatSeconds } from '../lib/util';
@@ -47,7 +47,7 @@ export function Live({ conv }: { conv: Conversation }) {
   const support = pairSupport(s.provider, me, target, s.settings.palabraModel, ui);
   // The AI practice partner stands in for a real one until somebody joins.
   const practice = !s.partnerOnline ? s.practice : null;
-  const partnerName = practice?.name || s.partner?.name || '';
+  const partnerName = practice ? practiceName(practice.lang, ui) : s.partner?.name || '';
   const partnerLang = practice ? getLanguage(practice.lang) : s.partner ? getLanguage(s.partner.lang) : null;
   const myTurns = s.turns.filter((t) => t.mine);
   const partnerTurns = s.turns.filter((t) => !t.mine);
@@ -93,11 +93,11 @@ export function Live({ conv }: { conv: Conversation }) {
 
       <section className={`panel partner ${partnerSpeaking ? 'speaking' : ''}`} aria-label={T('Your partner')}>
         <div className="panel-head">
-          <div className="avatar partner-av">{initials(partnerName, partnerLang?.flag ?? '?')}</div>
+          <div className="avatar partner-av">{practice ? partnerLang?.flag : initials(partnerName, partnerLang?.flag ?? '?')}</div>
           <div className="who">
             <div className="name">
               {partnerName || T('Partner')}
-              {practice ? <span className="ai-badge">{T('AI practice partner')}</span> : null}
+              {practice ? <span className="ai-badge">{T('AI')}</span> : null}
             </div>
             <div className="sub">
               {partnerLang ? `${partnerLang.flag} ${partnerLang.native} · ${partnerStatus}` : partnerStatus}
@@ -112,7 +112,7 @@ export function Live({ conv }: { conv: Conversation }) {
         </div>
         <TurnList turns={partnerTurns} conv={conv} ui={ui} perspective="partner">
           {practice ? (
-            <p className="empty">{T('{name} is starting the conversation…', { name: practice.name })}</p>
+            <p className="empty">{T('{name} is starting the conversation…', { name: partnerName })}</p>
           ) : !s.partnerOnline && partnerTurns.length === 0 ? (
             <div className="waiting">
               <div className="invite-inline">
@@ -170,7 +170,7 @@ export function Live({ conv }: { conv: Conversation }) {
             {s.partnerOnline
               ? T('Tap the mic and speak {me}. {name} hears {target}.', { me: langName(me, ui), name: partnerName || T('Your partner'), target: langName(target, ui) })
               : practice
-                ? T('Listen to {name}, then tap the mic and answer in {me}. You hear your {target} translation too.', { name: practice.name, me: langName(me, ui), target: langName(target, ui) })
+                ? T('Listen to your {lang} partner, then tap the mic and answer in {me}. You hear your {target} translation too.', { lang: langName(target, ui), me: langName(me, ui), target: langName(target, ui) })
                 : T("Alone for now? Try it: tap the mic, speak, and you'll hear the {target} translation yourself.", { target: langName(target, ui) })}
           </p>
         </TurnList>

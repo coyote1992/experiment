@@ -173,19 +173,21 @@ const TR: Record<string, string> = {
   Voices: 'Sesler',
   'Thinking…': 'Düşünüyor…',
   'AI practice partner': 'Yapay zekâ pratik partneri',
+  AI: 'YZ',
+  '{lang} partner': '{lang} konuşan partner',
   'End practice': 'Pratiği bitir',
   '{name} is starting the conversation…': '{name} sohbeti başlatıyor…',
   'Or practise first': 'Ya da önce',
   'with an AI partner ({lang})': 'yapay zekâ partneriyle pratik yapın ({lang})',
-  'Listen to {name}, then tap the mic and answer in {me}. You hear your {target} translation too.':
-    'Önce {name} konuşur; sonra mikrofona dokunup {me} cevap verin. Kendi {target} çevirinizi de duyarsınız.',
+  'Listen to your {lang} partner, then tap the mic and answer in {me}. You hear your {target} translation too.':
+    'Önce {lang} konuşan partneriniz konuşur; sonra mikrofona dokunup {me} cevap verin. Kendi {target} çevirinizi de duyarsınız.',
   // Voices
-  '{lang} voice': '{lang} sesi',
+  "{lang} speaker's voice": '{lang} konuşanın sesi',
   Female: 'Kadın',
   Male: 'Erkek',
   'Like the speaker': 'Konuşan gibi',
-  'Applies to every model and to both phones. "Like the speaker": Gemini copies the voice of whoever talks, Qwen clones it, Palabra picks a matching higher or lower voice.':
-    'Tüm modellerde ve iki telefonda da geçerlidir. "Konuşan gibi": Gemini konuşan kişinin sesini taklit eder, Qwen klonlar, Palabra ona uygun ince veya kalın bir ses seçer.',
+  'How each person sounds in the other language, with every model and on both phones. "Like the speaker": Gemini copies the real voice, Qwen clones it, Palabra picks a matching higher or lower voice.':
+    'Her kişinin diğer dilde nasıl duyulacağı; tüm modellerde ve iki telefonda da geçerlidir. "Konuşan gibi": Gemini gerçek sesi taklit eder, Qwen klonlar, Palabra uygun ince veya kalın bir ses seçer.',
 };
 
 /** Translate an English UI string into the interface language. */

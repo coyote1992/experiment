@@ -17,7 +17,7 @@ The app is set up mainly for **English ↔ Turkish**:
 
 You can pick any of the 25 languages in the list.
 
-**Voices** (Settings → Voices): each language has its own voice, shared by both phones and used by every model. By default **Turkish is female and English is male**; other languages sound like the speaker. The choices are Female, Male and Like the speaker (Gemini Kore/Charon, Palabra `default_high`/`default_low`, Qwen Tina/Harvey).
+**Voices** (Settings → Voices): the translated voice follows the person who is speaking, chosen by the language they speak. By default **the Turkish speaker sounds female** (in English) and **the English speaker sounds male** (in Turkish); speakers of other languages sound like themselves. The setting is shared by both phones and used by every model. The choices are Female, Male and Like the speaker (Gemini Kore/Charon, Palabra `default_high`/`default_low`, Qwen Tina/Harvey).
 
 ## How to talk
 
@@ -27,8 +27,8 @@ You can pick any of the 25 languages in the list.
 
 ### Practise with an AI partner
 
-While you are alone, the partner half offers **Or practise first**: pick Café, Taxi, Hotel or Chat. An AI partner who speaks your practice language (Elif, in Turkish, for English speakers) starts the conversation:
-- Its lines are written by Gemini (`gemini-helium`, minimal thinking) and spoken by Gemini TTS (`gemini-3.8-flash-lite-tts`) in the voice set for its language.
+While you are alone, the partner half offers **Or practise first**: pick Café, Taxi, Hotel or Chat. An AI partner who speaks your practice language (shown as "Turkish partner" with an AI badge, for English speakers) starts the conversation:
+- Its lines are written by Gemini (`gemini-helium`, minimal thinking) and spoken by Gemini TTS (`gemini-3.8-flash-lite-tts`) in the voice set for speakers of its language, and that same voice carries over into its translation.
 - Its voice then streams into the selected translation model in real time, exactly like a real partner's, so you hear the translation and quietly its own voice underneath.
 - It hears what the interpreter made of your answer, so a bad translation confuses it just like it would a person.
 - It needs only `GEMINI_API_KEY`. End it with ✕. It stops by itself when a real partner joins.

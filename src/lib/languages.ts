@@ -2,12 +2,16 @@ import { langName, t, type Ui } from './i18n';
 
 export type ProviderId = 'gemini' | 'qwen' | 'palabra' | 'echo';
 
-/** Voice for translated speech in a language. 'speaker' = mimic the person who is talking. */
+/**
+ * How a person sounds after translation, chosen by the language they speak (so the Turkish
+ * speaker keeps a female voice in English, the English speaker a male one in Turkish).
+ * 'speaker' = mimic the person who is talking.
+ */
 export type VoiceChoice = 'female' | 'male' | 'speaker';
 const DEFAULT_VOICES: Record<string, VoiceChoice> = { tr: 'female', en: 'male' };
 
-export function voiceFor(voices: Record<string, VoiceChoice> | undefined, lang: string): VoiceChoice {
-  return voices?.[lang] ?? DEFAULT_VOICES[lang] ?? 'speaker';
+export function voiceFor(voices: Record<string, VoiceChoice> | undefined, speakerLang: string): VoiceChoice {
+  return voices?.[speakerLang] ?? DEFAULT_VOICES[speakerLang] ?? 'speaker';
 }
 
 export interface Language {

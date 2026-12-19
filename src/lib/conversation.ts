@@ -37,24 +37,18 @@ export interface Turn {
 
 export type Scenario = 'cafe' | 'taxi' | 'hotel' | 'chat';
 
+/** How the AI practice partner is shown: by its language ("Turkish partner"), not by a name. */
+export function practiceName(lang: string, ui: Ui): string {
+  return t(ui, '{lang} partner', { lang: langName(getLanguage(lang), ui) });
+}
+
 /** The AI practice partner: a virtual person who speaks the practice language. */
 export interface PracticePartner {
-  name: string;
   lang: string;
   gender: 'female' | 'male';
   scenario: Scenario;
   status: 'thinking' | 'speaking' | 'listening';
 }
-
-const PRACTICE_NAMES: Record<string, { female: string; male: string }> = {
-  tr: { female: 'Elif', male: 'Emre' },
-  en: { female: 'Emma', male: 'James' },
-  hu: { female: 'Anna', male: 'Bence' },
-  de: { female: 'Lena', male: 'Jonas' },
-  es: { female: 'Lucía', male: 'Mateo' },
-  fr: { female: 'Camille', male: 'Louis' },
-  it: { female: 'Giulia', male: 'Marco' },
-};
 
 export interface Settings {
   name: string;
@@ -63,9 +57,12 @@ export interface Settings {
   talkMode: 'tap' | 'handsfree';
   autoStopSec: number; // tap mode: 0 = off
   handsfreeSilenceSec: number;
-  /** Voice of translated speech per language; shared with the partner's phone (newest change wins). */
-  voices: Voices;
-  voicesTs: number;
+  /**
+   * How each person sounds after translation, keyed by the language they speak ("the Turkish
+   * speaker is female"); shared with the partner's phone (newest change wins).
+   */
+  speakerVoices: Voices;
+  speakerVoicesTs: number;
   palabraModel: PalabraModelPref;
   monitor: boolean;
 }
@@ -131,8 +128,8 @@ function defaultSettings(): Settings {
     talkMode: 'tap',
     autoStopSec: 0,
     handsfreeSilenceSec: 1.8,
-    voices: {},
-    voicesTs: 0,
+    speakerVoices: {},
+    speakerVoicesTs: 0,
     palabraModel: 'auto',
     monitor: false,
   };
@@ -308,16 +305,16 @@ export class Conversation {
     this.room?.send({ t: 'provider', id, ts });
   }
 
-  /** Voice for translated speech in `lang` (female / male / like the speaker); shared with the partner. */
+  /** How someone who speaks `lang` sounds after translation (female / male / like them); shared with the partner. */
   setVoice(lang: string, choice: VoiceChoice): void {
-    const voices = { ...this.state.settings.voices, [lang]: choice };
+    const voices = { ...this.state.settings.speakerVoices, [lang]: choice };
     const ts = Date.now();
-    this.updateSettings({ voices, voicesTs: ts });
-    this.room?.send({ t: 'voices', voices, ts });
+    this.updateSettings({ speakerVoices: voices, speakerVoicesTs: ts });
+    this.room?.send({ t: 'speakerVoices', voices, ts });
   }
 
   voiceFor(lang: string): VoiceChoice {
-    return voiceFor(this.state.settings.voices, lang);
+    return voiceFor(this.state.settings.speakerVoices, lang);
   }
 
   /** Language my speech is translated into: the partner's, the practice partner's, or the practice language. */
@@ -373,7 +370,7 @@ export class Conversation {
     const s = this.state;
     const practising = Boolean(s.practice && !s.partnerOnline);
     if (practising && s.practice!.status !== 'listening') {
-      if (trigger === 'tap') this.toast(this.tr('{name} is still talking — wait a moment', { name: s.practice!.name }));
+      if (trigger === 'tap') this.toast(this.tr('{name} is still talking — wait a moment', { name: practiceName(s.practice!.lang, this.ui) }));
       return;
     }
     const source = getLanguage(s.settings.lang);
@@ -420,7 +417,7 @@ export class Conversation {
     let active: ActiveTurn;
     const session = createSession(
       provider,
-      { source, target, support, voice: voiceFor(s.settings.voices, target.id), api: this.api },
+      { source, target, support, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
       {
         onTranscript: (t) => {
           this.patchTurn(turn.id, { source: t.source, translation: t.translation });
@@ -607,7 +604,7 @@ export class Conversation {
 
   private sendHello(): void {
     const s = this.state;
-    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, name: s.settings.name, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs, voices: s.settings.voices, voicesTs: s.settings.voicesTs });
+    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, name: s.settings.name, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs, speakerVoices: s.settings.speakerVoices, speakerVoicesTs: s.settings.speakerVoicesTs });
   }
 
   private onPartnerGone(): void {
@@ -627,13 +624,13 @@ export class Conversation {
           this.store.set({ provider: m.provider, providerTs: m.providerTs });
           saveJSON(PROVIDER_KEY, { id: m.provider, ts: m.providerTs });
         }
-        if (m.voices && (m.voicesTs ?? 0) > this.state.settings.voicesTs) this.updateSettings({ voices: m.voices, voicesTs: m.voicesTs });
+        if (m.speakerVoices && (m.speakerVoicesTs ?? 0) > this.state.settings.speakerVoicesTs) this.updateSettings({ speakerVoices: m.speakerVoices, speakerVoicesTs: m.speakerVoicesTs });
         if (this.state.practice) this.stopPractice();
         if (isNew) this.toast(this.tr('{name} joined ({lang})', { name: m.name || this.tr('Your partner'), lang: langName(getLanguage(m.lang), this.ui) }));
         break;
       }
-      case 'voices':
-        if (m.ts > this.state.settings.voicesTs) this.updateSettings({ voices: m.voices, voicesTs: m.ts });
+      case 'speakerVoices':
+        if (m.ts > this.state.settings.speakerVoicesTs) this.updateSettings({ speakerVoices: m.voices, speakerVoicesTs: m.ts });
         break;
       case 'profile':
         this.store.set((s) => ({ partner: s.partner ? { ...s.partner, name: m.name, lang: m.lang } : { name: m.name, lang: m.lang, deviceId: '' } }));
@@ -723,11 +720,11 @@ export class Conversation {
     void this.player.unlock();
     void this.practicePlayer.unlock();
     const lang = getLanguage(this.state.settings.practiceLang);
+    // Its own voice and its translated voice both follow the voice set for speakers of its language.
     const gender = this.voiceFor(lang.id) === 'male' ? 'male' : 'female';
-    const names = PRACTICE_NAMES[lang.id] ?? { female: 'Maria', male: 'Alex' };
     this.practiceHistory = [];
     this.store.set((s) => ({
-      practice: { name: names[gender], lang: lang.id, gender, scenario, status: 'thinking' },
+      practice: { lang: lang.id, gender, scenario, status: 'thinking' },
       turns: s.turns.filter((t) => !t.practice),
     }));
     void this.practiceSpeak();
@@ -753,7 +750,7 @@ export class Conversation {
     this.patchPractice({ status: 'thinking' });
     let line: { text: string; audio: string; rate: number };
     try {
-      line = await this.api.post('/api/npc', { lang: p.lang, name: p.name, gender: p.gender, scenario: p.scenario, history: this.practiceHistory.slice(-16) });
+      line = await this.api.post('/api/npc', { lang: p.lang, gender: p.gender, scenario: p.scenario, history: this.practiceHistory.slice(-16) });
     } catch (err) {
       if (run !== this.practiceRun) return;
       this.patchPractice({ status: 'listening' });
@@ -780,7 +777,7 @@ export class Conversation {
     const turn: Turn = {
       id: uid(),
       mine: false,
-      name: p.name,
+      name: practiceName(p.lang, this.ui),
       provider,
       label: support.label,
       srcLang: source.id,
@@ -811,7 +808,7 @@ export class Conversation {
     const m = { start: performance.now(), first: 0, last: 0, end: 0, samples: 0, rate: 24000 };
     const session = createSession(
       provider,
-      { source, target, support, voice: voiceFor(s.settings.voices, target.id), api: this.api },
+      { source, target, support, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
       {
         onTranscript: (t) => {
           if (run === this.practiceRun) this.patchTurn(turn.id, { source: t.source, translation: t.translation });

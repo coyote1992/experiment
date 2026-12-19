@@ -232,14 +232,19 @@ try {
   await runProvider('qwen', 'Good day.');
   check('Qwen fell back to the server proxy', log.some((l) => l.includes('qwen ws') && l.includes('via=proxy')));
 
-  // ── Hands-free on A with the speech-like fake mic (bursts + pauses)
-  await A.evaluate(() => window.tolmacs.setProvider('gemini'));
-  await waitFor(B, (s) => s.provider === 'gemini', 5000, 'B synced');
-  const beforeHF = (await state(B)).turns.length;
-  await A.evaluate(() => window.tolmacs.updateSettings({ talkMode: 'handsfree', handsfreeSilenceSec: 1.2 }));
-  const sHF = await waitFor(B, (s) => s.turns.length > beforeHF && s.turns[s.turns.length - 1].status === 'done', 30000, 'hands-free turn');
-  await A.evaluate(() => window.tolmacs.updateSettings({ talkMode: 'tap' }));
-  check('Hands-free: turn starts on voice and ends after a pause', Boolean(sHF.turns[sHF.turns.length - 1].translation), sHF.turns[sHF.turns.length - 1].translation);
+  // ── Push-to-talk: hold the mic while talking, let go to finish
+  {
+    await A.evaluate(() => window.tolmacs.setProvider('gemini'));
+    await waitFor(B, (s) => s.provider === 'gemini', 5000, 'B synced');
+    const before = (await state(B)).turns.length;
+    const box = await A.locator('button.mic').boundingBox();
+    await A.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await A.mouse.down();
+    await sleep(3200);
+    await A.mouse.up();
+    const sB = await waitFor(B, (s) => s.turns.length > before && s.turns[s.turns.length - 1].status === 'done', 30000, 'push-to-talk turn');
+    check('Hold to talk: the turn ends when the button is let go', Boolean(sB.turns[sB.turns.length - 1].translation), sB.turns[sB.turns.length - 1].translation);
+  }
 
   // ── English ↔ Turkish (the main pair): A speaks English, B speaks Turkish and gets a Turkish interface
   {
@@ -294,6 +299,8 @@ try {
   await A.locator('button[aria-label="Settings"]').click();
   await sleep(400);
   await A.screenshot({ path: path.join(OUT, '7-settings.png') });
+  const settingsText = await A.locator('.sheet').innerText();
+  check('Settings no longer offer hands-free or auto-stop', !/Hands-free|Stop automatically/i.test(settingsText));
   await A.keyboard.press('Escape');
 
   // ── A model with no API key is hidden, and a remembered choice of it falls back to one that works

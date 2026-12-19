@@ -14,7 +14,7 @@ type FrameListener = (f: Frame) => void;
 /**
  * Keeps the microphone "warm" for the whole conversation and turns it into 100 ms frames of
  * 16 kHz PCM. A simple adaptive energy detector marks frames that contain speech; it is used for
- * hands-free mode, auto-stop and latency measurements. Nothing leaves the phone unless a turn is
+ * latency measurements (when the speaker started talking). Nothing leaves the phone unless a turn is
  * active (see conversation.ts).
  */
 export class MicCapture {

@@ -103,55 +103,9 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
 
       <section className="group">
         <h3>{T('Talking')}</h3>
-        {solo ? null : (
-          <div className="field">
-            <label>{T('Mode')}</label>
-            <Segmented
-              value={s.settings.talkMode}
-              onChange={(talkMode) => set({ talkMode })}
-              options={[
-                { value: 'tap', label: T('Tap to talk') },
-                { value: 'handsfree', label: T('Hands-free') },
-              ]}
-            />
-            <small>
-              {s.settings.talkMode === 'tap'
-                ? T('Tap the mic, speak, tap again. Or hold it while you talk. Translation streams while you speak.')
-                : T('The mic listens all the time; a turn starts when you talk and ends after a pause. Best with headphones.')}
-            </small>
-          </div>
-        )}
-        {s.settings.talkMode === 'tap' || solo ? (
-          <div className="field">
-            <label>{T('Stop automatically after silence')}</label>
-            <Segmented
-              size="sm"
-              value={s.settings.autoStopSec}
-              onChange={(autoStopSec) => set({ autoStopSec })}
-              options={[
-                { value: 0, label: T('Off') },
-                { value: 2, label: '2 s' },
-                { value: 3, label: '3 s' },
-                { value: 5, label: '5 s' },
-              ]}
-            />
-          </div>
-        ) : (
-          <div className="field">
-            <label>{T('End my turn after a pause of')}</label>
-            <Segmented
-              size="sm"
-              value={s.settings.handsfreeSilenceSec}
-              onChange={(handsfreeSilenceSec) => set({ handsfreeSilenceSec })}
-              options={[
-                { value: 1.2, label: '1.2 s' },
-                { value: 1.8, label: '1.8 s' },
-                { value: 2.5, label: '2.5 s' },
-                { value: 3.5, label: '3.5 s' },
-              ]}
-            />
-          </div>
-        )}
+        <small className="field-note">
+          {T(solo ? 'Tap the mic, speak, tap again. Or hold it while you talk.' : 'Tap the mic, speak, tap again. Or hold it while you talk. Translation streams while you speak.')}
+        </small>
         {solo ? null : <Toggle checked={s.settings.monitor} onChange={(monitor) => set({ monitor })} label={T('Hear my own translation too')} hint={T('Normally only your partner hears it.')} />}
       </section>
 

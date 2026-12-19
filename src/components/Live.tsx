@@ -276,28 +276,26 @@ export function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Co
 }
 
 /**
- * The mic button. `idleLabel` + `tone`: one shared phone — always tap to talk, coloured for whoever's
- * turn it is, with the hint in their language.
+ * The mic button: tap to start and tap again to stop, or hold it while talking. `idleLabel` + `tone`:
+ * one shared phone — coloured for whoever's turn it is, with the hint in their language.
  */
 export function MicButton({ conv, ui, idleLabel, tone }: { conv: Conversation; ui: Ui; idleLabel?: string; tone?: SoloSide }) {
   const T = (en: string) => t(ui, en);
   const s = useStore(conv.store);
   const ref = useLevel(useRef(() => (conv.mic.active ? conv.mic.level : 0)).current);
-  const handsfree = s.settings.talkMode === 'handsfree' && !idleLabel;
   const partnerBusy = s.partnerTurnLive || s.playing || (!s.partnerOnline && s.practice?.status === 'thinking');
 
   let label: string;
   if (s.micError && !conv.mic.active) label = T('Microphone blocked — tap to try again');
   else if (s.mic === 'connecting') label = T('Connecting… you can already talk');
-  else if (s.mic === 'live') label = T(handsfree ? 'Listening… stops after a pause' : 'Listening — tap when you finish');
+  else if (s.mic === 'live') label = T('Listening — tap when you finish');
   else if (s.mic === 'finishing') label = T('Finishing the translation…');
   else if (idleLabel) label = idleLabel;
-  else if (handsfree) label = T(s.handsfreeArmed ? (partnerBusy ? 'Partner is speaking…' : 'Hands-free: just start talking') : 'Hands-free paused — tap to resume');
   else label = T(partnerBusy ? 'Partner is speaking — wait, then tap' : 'Tap to talk · hold for push-to-talk');
 
   const busy = s.mic !== 'idle';
   const blocked = Boolean(s.micError && !conv.mic.active);
-  const cls = ['mic', s.mic, handsfree && s.handsfreeArmed && !busy ? 'armed' : '', blocked ? 'blocked' : '', tone && !busy && !blocked ? `tone-${tone}` : ''].join(' ');
+  const cls = ['mic', s.mic, blocked ? 'blocked' : '', tone && !busy && !blocked ? `tone-${tone}` : ''].join(' ');
 
   return (
     <div className="mic-wrap" ref={ref}>
@@ -328,7 +326,7 @@ export function MicButton({ conv, ui, idleLabel, tone }: { conv: Conversation; u
         }}
       >
         <span className="ring" aria-hidden />
-        <Icon name={busy ? 'stop' : handsfree ? 'wave' : 'mic'} size={38} />
+        <Icon name={busy ? 'stop' : 'mic'} size={38} />
       </button>
       <div className="mic-label" aria-live="polite">
         {label}

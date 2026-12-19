@@ -1,5 +1,5 @@
 import { ApiClient, ApiError, type ServerConfig } from './api';
-import { MicCapture, type Frame } from './audio/capture';
+import { MicCapture } from './audio/capture';
 import { PcmPlayer, phoneVoice, SmoothFeed } from './audio/player';
 import { defaultPartnerLanguage, getLanguage, guessLanguage, pairSupport, PROVIDERS, voiceFor, type Language, type PalabraModelPref, type ProviderId, type VoiceChoice } from './languages';
 import { langName, t, uiFor, type Ui } from './i18n';
@@ -63,9 +63,6 @@ export interface Settings {
   name: string;
   lang: string;
   practiceLang: string;
-  talkMode: 'tap' | 'handsfree';
-  autoStopSec: number; // tap mode: 0 = off
-  handsfreeSilenceSec: number;
   /**
    * How each person sounds after translation, keyed by the language they speak ("the Turkish
    * speaker is female"); shared with the partner's phone (newest change wins).
@@ -98,7 +95,6 @@ export interface State {
   playing: boolean;
   mic: MicPhase;
   micError: string | null;
-  handsfreeArmed: boolean;
   turns: Turn[];
   toast: { id: number; text: string; kind: 'info' | 'error' } | null;
   practice: PracticePartner | null;
@@ -113,7 +109,6 @@ interface ActiveTurn {
   started: Promise<boolean>;
   startedAt: number;
   firstSpeechAt?: number;
-  lastLoudAt?: number;
   firstAudioAt?: number;
   lastAudioAt?: number;
   stopAt?: number;
@@ -139,9 +134,6 @@ function defaultSettings(): Settings {
     name: '',
     lang,
     practiceLang: defaultPartnerLanguage(lang),
-    talkMode: 'tap',
-    autoStopSec: 0,
-    handsfreeSilenceSec: 1.8,
     speakerVoices: {},
     speakerVoicesTs: 0,
     palabraModel: 'auto',
@@ -169,7 +161,6 @@ export class Conversation {
   private active: ActiveTurn | null = null;
   private replay = new Map<string, { rate: number; chunks: Int16Array[]; samples: number }>();
   private wakeLock: { release(): Promise<void> } | null = null;
-  private speechRun = 0;
   private toastSeq = 0;
   private toastTimer?: ReturnType<typeof setTimeout>;
   private micDownAt = 0;
@@ -200,7 +191,6 @@ export class Conversation {
       playing: false,
       mic: 'idle',
       micError: null,
-      handsfreeArmed: true,
       turns: [],
       toast: null,
       practice: null,
@@ -252,7 +242,6 @@ export class Conversation {
     } catch (err) {
       this.store.set({ micError: micErrorText(err, this.ui) });
     }
-    this.mic.onFrames((f) => this.onFrame(f));
     this.store.set({ phase: 'live' });
     void this.keepAwake();
     document.addEventListener('visibilitychange', () => {
@@ -400,12 +389,6 @@ export class Conversation {
       void this.retryMic();
       return;
     }
-    if (this.state.settings.talkMode === 'handsfree' && !this.solo && !this.active) {
-      const armed = !this.state.handsfreeArmed;
-      this.store.set({ handsfreeArmed: armed });
-      this.toast(this.tr(armed ? 'Hands-free on: just start talking' : 'Hands-free paused'));
-      return;
-    }
     if (this.active?.stopping) {
       this.toast(this.tr('Still translating — one moment'));
       return;
@@ -416,7 +399,7 @@ export class Conversation {
     }
     this.micDownAt = performance.now();
     this.micStartedByPress = true;
-    void this.startTurn('tap');
+    void this.startTurn();
   }
 
   micUp(): void {
@@ -431,14 +414,14 @@ export class Conversation {
 
   // ───────────────────────────── speaking turn ─────────────────────────────
 
-  async startTurn(trigger: 'tap' | 'voice'): Promise<void> {
+  async startTurn(): Promise<void> {
     if (this.active) return;
     const s = this.state;
     const solo = this.solo;
     const side = s.soloSide;
     const practising = !solo && Boolean(s.practice && !s.partnerOnline);
     if (practising && s.practice!.status !== 'listening') {
-      if (trigger === 'tap') this.toast(this.tr('{name} is still talking — wait a moment', { name: practiceName(s.practice!.lang, this.ui) }));
+      this.toast(this.tr('{name} is still talking — wait a moment', { name: practiceName(s.practice!.lang, this.ui) }));
       return;
     }
     const source = solo ? this.sideLanguage(side) : getLanguage(s.settings.lang);
@@ -547,15 +530,11 @@ export class Conversation {
     };
     this.active = active;
 
-    // Pre-roll: the moment just before the tap (or before voice detection) is included.
-    for (const f of this.mic.recent(trigger === 'voice' ? 700 : 300)) session.sendAudio(f.pcm);
+    // Pre-roll: the moment just before the tap is included.
+    for (const f of this.mic.recent(300)) session.sendAudio(f.pcm);
     active.unsubscribe = this.mic.onFrames((f) => {
       session.sendAudio(f.pcm);
-      if (f.speech) {
-        active.firstSpeechAt ??= f.t;
-        active.lastLoudAt = f.t;
-      }
-      this.checkAutoStop(active, f.t);
+      if (f.speech) active.firstSpeechAt ??= f.t;
     });
 
     active.started = session.start().then(
@@ -577,19 +556,6 @@ export class Conversation {
         return false;
       },
     );
-  }
-
-  private checkAutoStop(a: ActiveTurn, now: number): void {
-    if (a.stopping) return;
-    const s = this.state.settings;
-    const handsfree = s.talkMode === 'handsfree' && !this.solo;
-    const limit = handsfree ? s.handsfreeSilenceSec : s.autoStopSec;
-    if (limit > 0 && a.lastLoudAt && now - a.lastLoudAt > limit * 1000) {
-      void this.stopTurn();
-      return;
-    }
-    // Hands-free false start: nothing said within 5 s.
-    if (handsfree && !a.lastLoudAt && now - a.startedAt > 5000) void this.stopTurn();
   }
 
   /** `tailMs`: keep feeding the microphone this long first (a tap often lands on the last syllable). */
@@ -618,7 +584,6 @@ export class Conversation {
     this.patchTurn(a.turn.id, { status: 'done', metrics });
     this.room?.send({ t: 'turn', id: a.turn.id, phase: 'end', provider: a.turn.provider, label: a.turn.label, srcLang: a.turn.srcLang, tgtLang: a.turn.tgtLang, name: a.turn.name, metrics });
     this.active = null;
-    this.speechRun = 0;
     this.store.set({ mic: 'idle' });
     if (a.turn.side) {
       // One phone: next it's the other person's turn (unless nothing was understood — then try again).
@@ -656,7 +621,6 @@ export class Conversation {
     this.room?.send({ t: 'turn', id: a.turn.id, phase: 'end', provider: a.turn.provider, label: a.turn.label, srcLang: a.turn.srcLang, tgtLang: a.turn.tgtLang, name: a.turn.name, error: message });
     this.toast(message, 'error');
     if (this.active === a) this.active = null;
-    this.speechRun = 0;
     this.store.set({ mic: 'idle' });
   }
 
@@ -678,26 +642,6 @@ export class Conversation {
     a.textTimer = undefined;
     const t = this.state.turns.find((x) => x.id === a.turn.id);
     if (t) this.room?.send({ t: 'text', id: t.id, source: t.source, translation: t.translation });
-  }
-
-  // ───────────────────────────── hands-free ─────────────────────────────
-
-  private onFrame(f: Frame): void {
-    const s = this.state;
-    if (s.phase !== 'live' || s.settings.talkMode !== 'handsfree' || this.solo || !s.handsfreeArmed || this.active) {
-      this.speechRun = 0;
-      return;
-    }
-    // Don't trigger on the partner's translation leaking from a loudspeaker.
-    if (this.player.playing || this.practicePlayer.playing || phoneVoice.speaking || (s.practice && s.practice.status !== 'listening')) {
-      this.speechRun = 0;
-      return;
-    }
-    this.speechRun = f.speech ? this.speechRun + 1 : 0;
-    if (this.speechRun >= 3) {
-      this.speechRun = 0;
-      void this.startTurn('voice');
-    }
   }
 
   // ───────────────────────────── partner ─────────────────────────────

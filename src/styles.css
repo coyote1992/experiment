@@ -757,15 +757,6 @@ p {
   opacity: 0.6;
   animation: spin 2s linear infinite;
 }
-.mic.armed {
-  background: linear-gradient(145deg, #34e0c8, #17b39d);
-  box-shadow: 0 10px 30px rgba(23, 179, 157, 0.35);
-}
-.mic.armed .ring {
-  color: var(--partner);
-  opacity: calc(0.2 + var(--lvl) * 0.8);
-  transform: scale(calc(1 + var(--lvl) * 0.3));
-}
 .mic.blocked {
   background: #3a2730;
   color: var(--danger);

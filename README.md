@@ -4,11 +4,18 @@ Two people open the same link on two phones and put on headphones. Each one sees
 
 The model switch at the top (**Gemini · Qwen · Palabra**) changes the model for both phones at once. That way the same conversation can be A/B tested on all three.
 
-| Switch | Model | Notes |
-| --- | --- | --- |
-| Gemini | `gemini-4-live-translate` (Gemini Live API) | Speech in, speech out. "Sounds like the speaker" keeps your voice. |
-| Qwen | `qwen3.8-livetranslate-flash-realtime` (Alibaba Model Studio) | Hungarian is a text-only target. The listener's phone reads it aloud with the phone's own voice. |
-| Palabra | Palabra speech-to-speech; **Delta2** where it is supported | Delta2 has no Hungarian, so Hungarian uses Palabra's standard model. |
+| Switch | Model | English ↔ Turkish | Notes |
+| --- | --- | --- | --- |
+| Gemini | `gemini-4-live-translate` (Gemini Live API) | Speech both ways | "Sounds like the speaker" keeps your voice. |
+| Qwen | `qwen3.8-livetranslate-flash-realtime` (Alibaba Model Studio) | Speech both ways | Hungarian is a text-only target. The listener's phone reads it aloud with the phone's own voice. |
+| Palabra | Palabra speech-to-speech; **Delta2** where it is supported | Speech both ways, standard model | Delta2 covers only EN, DE, ES, FR, IT, NL, PT and RU, so Turkish and Hungarian use Palabra's standard model. |
+
+The app is set up mainly for **English ↔ Turkish**:
+- A phone set to Turkish starts in Turkish, and every other phone starts in English.
+- The person who speaks Turkish gets the whole interface in Turkish.
+- When you are alone, English speakers practise into Turkish and Turkish speakers into English.
+
+You can pick any of the 25 languages in the list.
 
 ## How to talk
 

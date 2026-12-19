@@ -1,7 +1,8 @@
 import { ApiClient, ApiError, type ServerConfig } from './api';
 import { MicCapture, type Frame } from './audio/capture';
 import { PcmPlayer, phoneVoice } from './audio/player';
-import { getLanguage, guessLanguage, pairSupport, PROVIDERS, type Language, type PalabraModelPref, type ProviderId } from './languages';
+import { defaultPartnerLanguage, getLanguage, guessLanguage, pairSupport, PROVIDERS, type Language, type PalabraModelPref, type ProviderId } from './languages';
+import { langName, t, uiFor, type Ui } from './i18n';
 import type { PeerMessage, TurnMetrics } from './protocol';
 import { createSession, type TranslationSession } from './providers';
 import { peerOptions, Room, type LinkStatus } from './room';
@@ -96,7 +97,7 @@ function defaultSettings(): Settings {
   return {
     name: '',
     lang,
-    practiceLang: lang === 'en' ? 'hu' : 'en',
+    practiceLang: defaultPartnerLanguage(lang),
     talkMode: 'tap',
     autoStopSec: 0,
     handsfreeSilenceSec: 1.8,
@@ -186,7 +187,7 @@ export class Conversation {
       await this.mic.start();
       this.store.set({ micError: null });
     } catch (err) {
-      this.store.set({ micError: micErrorText(err) });
+      this.store.set({ micError: micErrorText(err, this.ui) });
     }
     this.mic.onFrames((f) => this.onFrame(f));
     this.store.set({ phase: 'live' });
@@ -214,7 +215,7 @@ export class Conversation {
       await this.mic.start();
       this.store.set({ micError: null });
     } catch (err) {
-      this.store.set({ micError: micErrorText(err) });
+      this.store.set({ micError: micErrorText(err, this.ui) });
     }
   }
 
@@ -231,8 +232,19 @@ export class Conversation {
 
   // ───────────────────────────── settings ─────────────────────────────
 
+  /** Interface language, following the language this person speaks. */
+  get ui(): Ui {
+    return uiFor(this.state.settings.lang);
+  }
+
+  private tr(en: string, vars?: Record<string, string | number>): string {
+    return t(this.ui, en, vars);
+  }
+
   updateSettings(patch: Partial<Settings>): void {
     const settings = { ...this.state.settings, ...patch };
+    // Practising into your own language makes no sense: switch the practice language to the usual other side.
+    if (settings.practiceLang === settings.lang) settings.practiceLang = defaultPartnerLanguage(settings.lang);
     this.store.set({ settings });
     saveJSON(SETTINGS_KEY, settings);
     if (patch.lang !== undefined || patch.name !== undefined) {
@@ -270,7 +282,7 @@ export class Conversation {
     if (this.state.settings.talkMode === 'handsfree' && !this.active) {
       const armed = !this.state.handsfreeArmed;
       this.store.set({ handsfreeArmed: armed });
-      this.toast(armed ? 'Hands-free on: just start talking' : 'Hands-free paused');
+      this.toast(this.tr(armed ? 'Hands-free on: just start talking' : 'Hands-free paused'));
       return;
     }
     if (this.active) {
@@ -300,20 +312,20 @@ export class Conversation {
     const source = getLanguage(s.settings.lang);
     const target = this.targetLanguage();
     const provider = s.provider;
-    const support = pairSupport(provider, source, target, s.settings.palabraModel);
+    const support = pairSupport(provider, source, target, s.settings.palabraModel, this.ui);
     const providerName = PROVIDERS.find((p) => p.id === provider)?.name ?? provider;
     if (!support.ok) {
-      this.toast(support.notes[0] ?? 'This language pair is not supported by this model', 'error');
+      this.toast(support.notes[0] ?? this.tr('This language pair is not supported by this model'), 'error');
       return;
     }
     if (provider !== 'echo' && s.config && !s.config.providers[provider as 'gemini' | 'qwen' | 'palabra']) {
-      this.toast(`${providerName} isn't set up yet — its API key is missing on the server (see Settings → Setup).`, 'error');
+      this.toast(this.tr("{provider} isn't set up yet — its API key is missing on the server (see Settings).", { provider: providerName }), 'error');
       return;
     }
     if (!this.mic.active) {
       await this.retryMic();
       if (!this.mic.active) {
-        this.toast(this.state.micError ?? 'Microphone unavailable', 'error');
+        this.toast(this.state.micError ?? this.tr('Microphone unavailable'), 'error');
         return;
       }
     }
@@ -408,7 +420,7 @@ export class Conversation {
         }
         const max = (session as { maxDurationMs?: number }).maxDurationMs ?? 15 * 60_000;
         active.maxTimer = setTimeout(() => {
-          this.toast('Turn ended automatically (maximum length reached)');
+          this.toast(this.tr('Turn ended automatically (maximum length reached)'));
           void this.stopTurn();
         }, max);
         return true;
@@ -536,7 +548,7 @@ export class Conversation {
           this.store.set({ provider: m.provider, providerTs: m.providerTs });
           saveJSON(PROVIDER_KEY, { id: m.provider, ts: m.providerTs });
         }
-        if (isNew) this.toast(`${m.name || 'Your partner'} joined (${getLanguage(m.lang).native})`);
+        if (isNew) this.toast(this.tr('{name} joined ({lang})', { name: m.name || this.tr('Your partner'), lang: langName(getLanguage(m.lang), this.ui) }));
         break;
       }
       case 'profile':
@@ -546,7 +558,7 @@ export class Conversation {
         if (m.ts > this.state.providerTs) {
           this.store.set({ provider: m.id, providerTs: m.ts });
           saveJSON(PROVIDER_KEY, { id: m.id, ts: m.ts });
-          this.toast(`Model switched to ${PROVIDERS.find((p) => p.id === m.id)?.name ?? 'connection test'}`);
+          this.toast(this.tr('Model switched to {name}', { name: PROVIDERS.find((p) => p.id === m.id)?.name ?? this.tr('connection test') }));
         }
         break;
       case 'turn':
@@ -555,7 +567,7 @@ export class Conversation {
           this.addTurn({
             id: m.id,
             mine: false,
-            name: m.name || this.state.partner?.name || 'Partner',
+            name: m.name || this.state.partner?.name || '',
             provider: m.provider,
             label: m.label,
             srcLang: m.srcLang,
@@ -588,7 +600,7 @@ export class Conversation {
         break;
       case 'chime':
         this.playChime();
-        this.toast(`${this.state.partner?.name || 'Your partner'} sent a test sound`);
+        this.toast(this.tr('{name} sent a test sound', { name: this.state.partner?.name || this.tr('Your partner') }));
         break;
       default:
         break;
@@ -596,8 +608,8 @@ export class Conversation {
   }
 
   sendChime(): void {
-    if (this.room?.send({ t: 'chime' })) this.toast('Test sound sent to your partner');
-    else this.toast('Your partner is not connected yet', 'error');
+    if (this.room?.send({ t: 'chime' })) this.toast(this.tr('Test sound sent to your partner'));
+    else this.toast(this.tr('Your partner is not connected yet'), 'error');
   }
 
   playChime(): void {
@@ -667,10 +679,10 @@ export class Conversation {
   }
 }
 
-function micErrorText(err: unknown): string {
+function micErrorText(err: unknown, ui: Ui): string {
   const name = (err as { name?: string })?.name;
-  if (name === 'NotAllowedError' || name === 'SecurityError') return 'Microphone access is blocked. Allow it in the browser settings, then tap the mic.';
-  if (name === 'NotFoundError') return 'No microphone found.';
-  if (!window.isSecureContext) return 'The microphone needs HTTPS.';
-  return `Microphone error: ${(err as Error)?.message ?? String(err)}`;
+  if (name === 'NotAllowedError' || name === 'SecurityError') return t(ui, 'Microphone access is blocked. Allow it in the browser settings, then tap the mic.');
+  if (name === 'NotFoundError') return t(ui, 'No microphone found.');
+  if (!window.isSecureContext) return t(ui, 'The microphone needs HTTPS.');
+  return t(ui, 'Microphone error: {message}', { message: (err as Error)?.message ?? String(err) });
 }

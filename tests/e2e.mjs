@@ -216,6 +216,41 @@ try {
   await A.evaluate(() => window.tolmacs.updateSettings({ talkMode: 'tap' }));
   check('Hands-free: turn starts on voice and ends after a pause', Boolean(sHF.turns[sHF.turns.length - 1].translation), sHF.turns[sHF.turns.length - 1].translation);
 
+  // ── English ↔ Turkish (the main pair): A speaks English, B speaks Turkish and gets a Turkish interface
+  {
+    const C = await (await browser.newContext({ ...phone, locale: 'tr-TR' })).newPage();
+    await C.goto(invite);
+    await C.waitForSelector('text=Başla');
+    const lang = await C.locator('#lang').inputValue();
+    check('A Turkish phone opens the invite in Turkish', lang === 'tr', `lang=${lang}`);
+    await C.screenshot({ path: path.join(OUT, '0-lobby-turkish.png') });
+    await C.context().close();
+  }
+  await A.evaluate(() => window.tolmacs.updateSettings({ lang: 'en' }));
+  await B.evaluate(() => window.tolmacs.updateSettings({ lang: 'tr' }));
+  await waitFor(A, (s) => s.partner?.lang === 'tr', 5000, 'A sees B speaks Turkish');
+  await waitFor(B, (s) => s.partner?.lang === 'en', 5000, 'B sees A speaks English');
+  const micTr = await B.locator('.mic-label').innerText();
+  check('Turkish speaker gets a Turkish interface', micTr.includes('Konuşmak için dokun'), micTr);
+  const logStart = log.length;
+  await runProvider('gemini', 'hello');
+  await runProvider('qwen', 'Good day.');
+  await runProvider('palabra', 'Hi, how are you?');
+  {
+    // Turkish → English from B
+    await B.evaluate(() => window.tolmacs.setProvider('palabra'));
+    await waitFor(A, (s) => s.provider === 'palabra', 5000, 'A synced palabra');
+    const before = (await state(A)).turns.length;
+    await speakTurn(B, 3200);
+    const sA = await waitFor(A, (s) => s.turns.length > before && ['done', 'error'].includes(s.turns[s.turns.length - 1].status), 30000, 'palabra tr→en done on A');
+    check('TR→EN: A receives the translation with audio', sA.turns[sA.turns.length - 1].hasAudio === true, sA.turns[sA.turns.length - 1].label);
+  }
+  const trLog = log.slice(logStart).join('\n');
+  check('EN→TR: Gemini is asked for Turkish', /gemini token .*target=tr/.test(trLog));
+  check('EN→TR: Qwen answers in Turkish speech (no phone-voice fallback)', /qwen session.update lang=tr modalities=text,audio/.test(trLog));
+  check('EN→TR: Palabra uses its standard model (Delta2 has no Turkish)', /palabra set_task src=en tgt=tr model=standard/.test(trLog));
+  check('TR→EN: Palabra source tr → target en-us', /palabra set_task src=tr tgt=en-us model=standard/.test(trLog));
+
   await sleep(800);
   await B.screenshot({ path: path.join(OUT, '5-listener-history.png') });
   await A.screenshot({ path: path.join(OUT, '6-speaker-history.png') });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { LANGUAGES } from '../lib/languages';
+import { langName, t, type Ui } from '../lib/i18n';
 
 export function Segmented<T extends string | number>(props: {
   value: T;
@@ -43,12 +44,12 @@ export function Toggle(props: { checked: boolean; onChange: (v: boolean) => void
   );
 }
 
-export function LanguageSelect(props: { value: string; onChange: (v: string) => void; id?: string; label?: string }) {
+export function LanguageSelect(props: { value: string; onChange: (v: string) => void; id?: string; label?: string; ui?: Ui }) {
   return (
     <select id={props.id} aria-label={props.label} className="select" value={props.value} onChange={(e) => props.onChange(e.target.value)}>
       {LANGUAGES.map((l) => (
         <option key={l.id} value={l.id}>
-          {l.flag} {l.native} {l.native !== l.name ? `· ${l.name}` : ''}
+          {l.flag} {l.native} {l.native !== langName(l, props.ui ?? 'en') ? `· ${langName(l, props.ui ?? 'en')}` : ''}
         </option>
       ))}
     </select>
@@ -65,7 +66,7 @@ export function QR({ text, size = 200 }: { text: string; size?: number }) {
   return src ? <img className="qr" src={src} width={size} height={size} alt="QR code of the invite link" /> : <div className="qr" style={{ width: size, height: size }} />;
 }
 
-export function Sheet(props: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Sheet(props: { open: boolean; onClose: () => void; title: string; children: ReactNode; ui?: Ui }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!props.open) return;
@@ -80,7 +81,7 @@ export function Sheet(props: { open: boolean; onClose: () => void; title: string
       <div className="sheet" role="dialog" aria-modal="true" aria-label={props.title} tabIndex={-1} ref={ref} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <h2>{props.title}</h2>
-          <button type="button" className="icon-btn" onClick={props.onClose} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={props.onClose} aria-label={t(props.ui ?? 'en', 'Close')}>
             <Icon name="close" />
           </button>
         </div>

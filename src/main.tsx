@@ -29,6 +29,9 @@ function App() {
   useEffect(() => {
     void conv.loadConfig();
   }, []);
+  useEffect(() => {
+    document.documentElement.lang = conv.ui;
+  }, [s.settings.lang]);
   return s.phase === 'lobby' ? <Lobby conv={conv} /> : <Live conv={conv} />;
 }
 

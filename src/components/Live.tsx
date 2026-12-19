@@ -3,6 +3,7 @@ import type { Conversation, Turn } from '../lib/conversation';
 import { useStore } from '../lib/store';
 import { getLanguage, pairSupport, PROVIDERS, type ProviderId } from '../lib/languages';
 import { formatSeconds } from '../lib/util';
+import { langName, linkLabels, t, uiFor, type Ui } from '../lib/i18n';
 import { Icon, QR, Segmented } from './ui';
 import { InviteSheet, SettingsSheet } from './Sheets';
 
@@ -33,8 +34,11 @@ export function Live({ conv }: { conv: Conversation }) {
   const s = useStore(conv.store);
   const [sheet, setSheet] = useState<null | 'settings' | 'invite'>(null);
   const me = getLanguage(s.settings.lang);
+  const ui = uiFor(s.settings.lang);
+  const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const target = conv.targetLanguage();
-  const support = pairSupport(s.provider, me, target, s.settings.palabraModel);
+  const support = pairSupport(s.provider, me, target, s.settings.palabraModel, ui);
+  const partnerName = s.partner?.name || '';
   const partnerLang = s.partner ? getLanguage(s.partner.lang) : null;
   const myTurns = s.turns.filter((t) => t.mine);
   const partnerTurns = s.turns.filter((t) => !t.mine);
@@ -44,20 +48,13 @@ export function Live({ conv }: { conv: Conversation }) {
     value: p.id as ProviderId,
     label: p.name,
     dot: Boolean(s.config && !s.config.providers[p.id as 'gemini' | 'qwen' | 'palabra']),
-    title: s.config && !s.config.providers[p.id as 'gemini' | 'qwen' | 'palabra'] ? `${p.model} — API key not set yet` : p.model,
+    title: s.config && !s.config.providers[p.id as 'gemini' | 'qwen' | 'palabra'] ? T('{model} — API key not set yet', { model: p.model }) : p.model,
   }));
-  if (s.provider === 'echo') providerOptions.push({ value: 'echo', label: 'Test', dot: false, title: 'Connection test (no AI)' });
+  if (s.provider === 'echo') providerOptions.push({ value: 'echo', label: T('Test'), dot: false, title: T('Connection test (no AI)') });
 
-  const linkText: Record<string, string> = {
-    starting: 'Starting…',
-    waiting: 'Waiting for partner',
-    connecting: 'Connecting…',
-    connected: 'Connected',
-    offline: 'Offline — retrying',
-  };
-
+  const linkText = linkLabels(ui);
   let partnerStatus = linkText[s.link];
-  if (s.link === 'connected') partnerStatus = partnerSpeaking ? 'Speaking…' : 'Listening';
+  if (s.link === 'connected') partnerStatus = partnerSpeaking ? T('Speaking…') : T('Listening');
 
   return (
     <div className="live">
@@ -69,73 +66,73 @@ export function Live({ conv }: { conv: Conversation }) {
           </span>
           <span className={`link-dot ${s.link}`} title={linkText[s.link]} />
         </div>
-        <Segmented ariaLabel="Translation model" value={s.provider} options={providerOptions} onChange={(v) => conv.setProvider(v)} />
+        <Segmented ariaLabel={T('Translation model')} value={s.provider} options={providerOptions} onChange={(v) => conv.setProvider(v)} />
         <div className="top-actions">
-          <button type="button" className="icon-btn" onClick={() => setSheet('invite')} aria-label="Invite partner">
+          <button type="button" className="icon-btn" onClick={() => setSheet('invite')} aria-label={T('Invite partner')}>
             <Icon name="share" />
           </button>
-          <button type="button" className="icon-btn" onClick={() => setSheet('settings')} aria-label="Settings">
+          <button type="button" className="icon-btn" onClick={() => setSheet('settings')} aria-label={T('Settings')}>
             <Icon name="settings" />
           </button>
         </div>
       </header>
 
-      <section className={`panel partner ${partnerSpeaking ? 'speaking' : ''}`} aria-label="Your partner">
+      <section className={`panel partner ${partnerSpeaking ? 'speaking' : ''}`} aria-label={T('Your partner')}>
         <div className="panel-head">
           <div className="avatar partner-av">{initials(s.partner?.name ?? '', partnerLang?.flag ?? '?')}</div>
           <div className="who">
-            <div className="name">{s.partner?.name || 'Partner'}</div>
+            <div className="name">{partnerName || T('Partner')}</div>
             <div className="sub">
               {partnerLang ? `${partnerLang.flag} ${partnerLang.native} · ${partnerStatus}` : partnerStatus}
             </div>
           </div>
           <IncomingLevel conv={conv} />
         </div>
-        <TurnList turns={partnerTurns} conv={conv} perspective="partner">
+        <TurnList turns={partnerTurns} conv={conv} ui={ui} perspective="partner">
           {!s.partnerOnline && partnerTurns.length === 0 ? (
             <div className="invite-inline">
               <QR text={conv.inviteUrl()} size={136} />
               <div>
-                <h3>Invite your partner</h3>
-                <p>Let them scan this code, or send them the link.</p>
+                <h3>{T('Invite your partner')}</h3>
+                <p>{T('Let them scan this code, or send them the link.')}</p>
                 <button type="button" className="btn btn-sm" onClick={() => setSheet('invite')}>
-                  <Icon name="share" size={18} /> Share link
+                  <Icon name="share" size={18} /> {T('Share link')}
                 </button>
               </div>
             </div>
           ) : (
             <p className="empty">
-              When {s.partner?.name || 'your partner'} talks, you hear it in {me.flag} {me.native} and read it here.
+              {T('When {name} talks, you hear it in {lang} and read it here.', { name: partnerName || T('your partner'), lang: `${me.flag} ${langName(me, ui)}` })}
             </p>
           )}
         </TurnList>
       </section>
 
-      <section className="panel me" aria-label="You">
+      <section className="panel me" aria-label={T('You')}>
         <div className="panel-head">
           <div className="avatar me-av">{initials(s.settings.name, me.flag)}</div>
           <div className="who">
-            <div className="name">You{s.settings.name ? ` · ${s.settings.name}` : ''}</div>
+            <div className="name">{T('You')}{s.settings.name ? ` · ${s.settings.name}` : ''}</div>
             <button type="button" className="sub link" onClick={() => setSheet('settings')}>
               {me.flag} {me.native} → {target.flag} {target.native}
-              {!s.partnerOnline ? ' (practice: you hear it yourself)' : ''}
+              {!s.partnerOnline ? T(' (practice: you hear it yourself)') : ''}
             </button>
           </div>
-          <span className="model-chip" title="Model used for your next turn">
-            {support.label}
+          <span className="model-chip" title={T('Model used for your next turn')}>
+            {T(support.label)}
           </span>
         </div>
-        <TurnList turns={myTurns} conv={conv} perspective="me">
+        <TurnList turns={myTurns} conv={conv} ui={ui} perspective="me">
           <p className="empty">
             {s.partnerOnline
-              ? `Tap the mic and speak ${me.native}. ${s.partner?.name || 'Your partner'} hears ${target.native}.`
-              : `Alone for now? Try it: tap the mic, speak, and you'll hear the ${target.name} translation yourself.`}
+              ? T('Tap the mic and speak {me}. {name} hears {target}.', { me: langName(me, ui), name: partnerName || T('Your partner'), target: langName(target, ui) })
+              : T("Alone for now? Try it: tap the mic, speak, and you'll hear the {target} translation yourself.", { target: langName(target, ui) })}
           </p>
         </TurnList>
         <div className="mic-area">
           {support.notes.length ? <p className="note">{support.notes.join(' ')}</p> : null}
-          {s.partnerOnline && s.partner?.lang === s.settings.lang ? <p className="note warn">You both chose {me.native}. Change one language in Settings.</p> : null}
-          <MicButton conv={conv} />
+          {s.partnerOnline && s.partner?.lang === s.settings.lang ? <p className="note warn">{T('You both chose {lang}. Change one language in Settings.', { lang: langName(me, ui) })}</p> : null}
+          <MicButton conv={conv} ui={ui} />
         </div>
       </section>
 
@@ -145,8 +142,8 @@ export function Live({ conv }: { conv: Conversation }) {
         </div>
       ) : null}
 
-      <SettingsSheet conv={conv} open={sheet === 'settings'} onClose={() => setSheet(null)} />
-      <InviteSheet conv={conv} open={sheet === 'invite'} onClose={() => setSheet(null)} />
+      <SettingsSheet conv={conv} ui={ui} open={sheet === 'settings'} onClose={() => setSheet(null)} />
+      <InviteSheet conv={conv} ui={ui} open={sheet === 'invite'} onClose={() => setSheet(null)} />
     </div>
   );
 }
@@ -164,7 +161,7 @@ function IncomingLevel({ conv }: { conv: Conversation }) {
   );
 }
 
-function TurnList(props: { turns: Turn[]; conv: Conversation; perspective: 'me' | 'partner'; children: React.ReactNode }) {
+function TurnList(props: { turns: Turn[]; conv: Conversation; ui: Ui; perspective: 'me' | 'partner'; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = props.turns[props.turns.length - 1];
   const key = last ? `${last.id}:${last.source.length}:${last.translation.length}:${last.status}` : '';
@@ -174,28 +171,29 @@ function TurnList(props: { turns: Turn[]; conv: Conversation; perspective: 'me' 
   }, [key]);
   return (
     <div className="panel-body" ref={ref}>
-      {props.turns.length === 0 ? props.children : props.turns.map((t) => <TurnCard key={t.id} turn={t} conv={props.conv} perspective={props.perspective} />)}
+      {props.turns.length === 0 ? props.children : props.turns.map((t) => <TurnCard key={t.id} turn={t} conv={props.conv} ui={props.ui} perspective={props.perspective} />)}
     </div>
   );
 }
 
-function TurnCard({ turn, conv, perspective }: { turn: Turn; conv: Conversation; perspective: 'me' | 'partner' }) {
+function TurnCard({ turn, conv, ui, perspective }: { turn: Turn; conv: Conversation; ui: Ui; perspective: 'me' | 'partner' }) {
+  const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const src = getLanguage(turn.srcLang);
   const tgt = getLanguage(turn.tgtLang);
   const primary = perspective === 'partner' ? turn.translation : turn.source;
   const secondary = perspective === 'partner' ? turn.source : turn.translation;
   const live = turn.status === 'live' || turn.status === 'connecting' || turn.status === 'finishing';
   const statusText: Record<Turn['status'], string> = {
-    connecting: 'connecting…',
-    live: 'live',
-    finishing: 'finishing…',
+    connecting: T('connecting…'),
+    live: T('live'),
+    finishing: T('finishing…'),
     done: '',
-    error: 'failed',
+    error: T('failed'),
   };
   return (
     <article className={`turn ${turn.status}`}>
       <p className={`primary ${primary ? '' : 'placeholder'}`}>
-        {primary || (live ? <span className="dots" aria-label="waiting">
+        {primary || (live ? <span className="dots" aria-label={T('waiting')}>
           <i />
           <i />
           <i />
@@ -203,19 +201,19 @@ function TurnCard({ turn, conv, perspective }: { turn: Turn; conv: Conversation;
       </p>
       {secondary ? (
         <p className="secondary">
-          <span className="tag">{perspective === 'partner' ? `${src.flag} original` : `${tgt.flag} they hear`}</span> {secondary}
+          <span className="tag">{perspective === 'partner' ? `${src.flag} ${T('original')}` : `${tgt.flag} ${T('they hear')}`}</span> {secondary}
         </p>
       ) : null}
       {turn.error ? <p className="turn-error">{turn.error}</p> : null}
       <footer>
-        <span className={`provider-tag p-${turn.provider}`}>{turn.label}</span>
+        <span className={`provider-tag p-${turn.provider}`}>{T(turn.label)}</span>
         {statusText[turn.status] ? <span className={`status s-${turn.status}`}>{statusText[turn.status]}</span> : null}
-        {turn.metrics?.firstAudioMs !== undefined ? <span title="From when you started speaking to the first translated sound">⏱ {formatSeconds(turn.metrics.firstAudioMs)}</span> : null}
-        {turn.metrics?.tailMs ? <span title="From pressing stop to the last translated sound">tail {formatSeconds(turn.metrics.tailMs)}</span> : null}
-        {turn.phoneVoice ? <span title="This model gave text only; the phone's voice read it out">phone voice</span> : null}
+        {turn.metrics?.firstAudioMs !== undefined ? <span title={T('From when you started speaking to the first translated sound')}>⏱ {formatSeconds(turn.metrics.firstAudioMs)}</span> : null}
+        {turn.metrics?.tailMs ? <span title={T('From pressing stop to the last translated sound')}>{T('tail {s}', { s: formatSeconds(turn.metrics.tailMs) })}</span> : null}
+        {turn.phoneVoice ? <span title={T("This model gave text only; the phone's voice read it out")}>{T('phone voice')}</span> : null}
         {turn.hasAudio && conv.canReplay(turn.id) && !live ? (
-          <button type="button" className="mini-btn" onClick={() => conv.replayTurn(turn.id)} aria-label="Replay translation">
-            <Icon name="replay" size={16} /> replay
+          <button type="button" className="mini-btn" onClick={() => conv.replayTurn(turn.id)} aria-label={T('Replay translation')}>
+            <Icon name="replay" size={16} /> {T('replay')}
           </button>
         ) : null}
       </footer>
@@ -223,19 +221,20 @@ function TurnCard({ turn, conv, perspective }: { turn: Turn; conv: Conversation;
   );
 }
 
-function MicButton({ conv }: { conv: Conversation }) {
+function MicButton({ conv, ui }: { conv: Conversation; ui: Ui }) {
+  const T = (en: string) => t(ui, en);
   const s = useStore(conv.store);
   const ref = useLevel(useRef(() => (conv.mic.active ? conv.mic.level : 0)).current);
   const handsfree = s.settings.talkMode === 'handsfree';
   const partnerBusy = s.partnerTurnLive || s.playing;
 
   let label: string;
-  if (s.micError && !conv.mic.active) label = 'Microphone blocked — tap to try again';
-  else if (s.mic === 'connecting') label = 'Connecting… you can already talk';
-  else if (s.mic === 'live') label = handsfree ? 'Listening… stops after a pause' : 'Listening — tap when you finish';
-  else if (s.mic === 'finishing') label = 'Finishing the translation…';
-  else if (handsfree) label = s.handsfreeArmed ? (partnerBusy ? 'Partner is speaking…' : 'Hands-free: just start talking') : 'Hands-free paused — tap to resume';
-  else label = partnerBusy ? 'Partner is speaking — wait, then tap' : 'Tap to talk · hold for push-to-talk';
+  if (s.micError && !conv.mic.active) label = T('Microphone blocked — tap to try again');
+  else if (s.mic === 'connecting') label = T('Connecting… you can already talk');
+  else if (s.mic === 'live') label = T(handsfree ? 'Listening… stops after a pause' : 'Listening — tap when you finish');
+  else if (s.mic === 'finishing') label = T('Finishing the translation…');
+  else if (handsfree) label = T(s.handsfreeArmed ? (partnerBusy ? 'Partner is speaking…' : 'Hands-free: just start talking') : 'Hands-free paused — tap to resume');
+  else label = T(partnerBusy ? 'Partner is speaking — wait, then tap' : 'Tap to talk · hold for push-to-talk');
 
   const busy = s.mic !== 'idle';
   const cls = ['mic', s.mic, handsfree && s.handsfreeArmed && !busy ? 'armed' : '', s.micError && !conv.mic.active ? 'blocked' : ''].join(' ');
@@ -245,7 +244,7 @@ function MicButton({ conv }: { conv: Conversation }) {
       <button
         type="button"
         className={cls}
-        aria-label={busy ? 'Stop talking' : 'Start talking'}
+        aria-label={T(busy ? 'Stop talking' : 'Start talking')}
         aria-pressed={busy}
         onPointerDown={(e) => {
           e.preventDefault();

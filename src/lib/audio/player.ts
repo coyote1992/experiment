@@ -12,10 +12,13 @@ export class PcmPlayer {
   /** Jitter buffer added when playback (re)starts, in seconds. */
   jitter = 0.14;
 
+  constructor(private volume = 1) {}
+
   private ensure(): AudioContext {
     if (!this.ctx) {
       const ctx = new AudioContext({ latencyHint: 'interactive' });
       const gain = ctx.createGain();
+      gain.gain.value = this.volume;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       gain.connect(analyser).connect(ctx.destination);

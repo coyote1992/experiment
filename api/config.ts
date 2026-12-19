@@ -29,6 +29,8 @@ export function GET(request: Request): Response {
       qwen: Boolean(process.env.QWEN_API_KEY),
       palabra: Boolean(process.env.PALABRA_API_KEY || (process.env.PALABRA_CLIENT_ID && process.env.PALABRA_CLIENT_SECRET)),
     },
+    // The AI practice partner writes and speaks its lines with Gemini.
+    practice: Boolean(process.env.GEMINI_API_KEY),
     models: {
       gemini: process.env.GEMINI_MODEL || 'gemini-4-live-translate',
       qwen: process.env.QWEN_MODEL || 'qwen3.8-livetranslate-flash-realtime',

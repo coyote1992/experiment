@@ -2,6 +2,14 @@ import { langName, t, type Ui } from './i18n';
 
 export type ProviderId = 'gemini' | 'qwen' | 'palabra' | 'echo';
 
+/** Voice for translated speech in a language. 'speaker' = mimic the person who is talking. */
+export type VoiceChoice = 'female' | 'male' | 'speaker';
+const DEFAULT_VOICES: Record<string, VoiceChoice> = { tr: 'female', en: 'male' };
+
+export function voiceFor(voices: Record<string, VoiceChoice> | undefined, lang: string): VoiceChoice {
+  return voices?.[lang] ?? DEFAULT_VOICES[lang] ?? 'speaker';
+}
+
 export interface Language {
   id: string;
   name: string; // English name

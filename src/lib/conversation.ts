@@ -1,13 +1,14 @@
 import { ApiClient, ApiError, type ServerConfig } from './api';
 import { MicCapture, type Frame } from './audio/capture';
 import { PcmPlayer, phoneVoice } from './audio/player';
-import { defaultPartnerLanguage, getLanguage, guessLanguage, pairSupport, PROVIDERS, type Language, type PalabraModelPref, type ProviderId } from './languages';
+import { defaultPartnerLanguage, getLanguage, guessLanguage, pairSupport, PROVIDERS, voiceFor, type Language, type PalabraModelPref, type ProviderId, type VoiceChoice } from './languages';
 import { langName, t, uiFor, type Ui } from './i18n';
-import type { PeerMessage, TurnMetrics } from './protocol';
+import type { PeerMessage, TurnMetrics, Voices } from './protocol';
+import { CAPTURE_RATE, FRAME_MS, FRAME_SAMPLES } from './audio/capture';
 import { createSession, type TranslationSession } from './providers';
 import { peerOptions, Room, type LinkStatus } from './room';
 import { Store } from './store';
-import { loadJSON, saveJSON, sleep, uid } from './util';
+import { base64ToInt16, loadJSON, saveJSON, sleep, uid } from './util';
 
 /** Push-to-talk: how long the mic keeps listening after the button is let go. */
 const RELEASE_TAIL_MS = 350;
@@ -30,7 +31,30 @@ export interface Turn {
   metrics?: TurnMetrics;
   phoneVoice?: boolean;
   hasAudio?: boolean;
+  /** Part of a conversation with the AI practice partner. */
+  practice?: boolean;
 }
+
+export type Scenario = 'cafe' | 'taxi' | 'hotel' | 'chat';
+
+/** The AI practice partner: a virtual person who speaks the practice language. */
+export interface PracticePartner {
+  name: string;
+  lang: string;
+  gender: 'female' | 'male';
+  scenario: Scenario;
+  status: 'thinking' | 'speaking' | 'listening';
+}
+
+const PRACTICE_NAMES: Record<string, { female: string; male: string }> = {
+  tr: { female: 'Elif', male: 'Emre' },
+  en: { female: 'Emma', male: 'James' },
+  hu: { female: 'Anna', male: 'Bence' },
+  de: { female: 'Lena', male: 'Jonas' },
+  es: { female: 'Lucía', male: 'Mateo' },
+  fr: { female: 'Camille', male: 'Louis' },
+  it: { female: 'Giulia', male: 'Marco' },
+};
 
 export interface Settings {
   name: string;
@@ -39,7 +63,9 @@ export interface Settings {
   talkMode: 'tap' | 'handsfree';
   autoStopSec: number; // tap mode: 0 = off
   handsfreeSilenceSec: number;
-  voiceMode: 'clone' | 'standard';
+  /** Voice of translated speech per language; shared with the partner's phone (newest change wins). */
+  voices: Voices;
+  voicesTs: number;
   palabraModel: PalabraModelPref;
   monitor: boolean;
 }
@@ -69,6 +95,7 @@ export interface State {
   handsfreeArmed: boolean;
   turns: Turn[];
   toast: { id: number; text: string; kind: 'info' | 'error' } | null;
+  practice: PracticePartner | null;
 }
 
 interface ActiveTurn {
@@ -104,7 +131,8 @@ function defaultSettings(): Settings {
     talkMode: 'tap',
     autoStopSec: 0,
     handsfreeSilenceSec: 1.8,
-    voiceMode: 'clone',
+    voices: {},
+    voicesTs: 0,
     palabraModel: 'auto',
     monitor: false,
   };
@@ -123,6 +151,8 @@ export class Conversation {
   readonly api = new ApiClient();
   readonly mic = new MicCapture();
   readonly player = new PcmPlayer();
+  /** The practice partner's own voice, played quietly — as if heard across the table. */
+  readonly practicePlayer = new PcmPlayer(0.3);
   readonly store: Store<State>;
   private room: Room | null = null;
   private active: ActiveTurn | null = null;
@@ -134,6 +164,9 @@ export class Conversation {
   private micDownAt = 0;
   private micStartedByPress = false;
   private micStopOnUp = false;
+  private practiceRun = 0;
+  private practiceHistory: { who: 'npc' | 'user'; text: string }[] = [];
+  private practiceSession: TranslationSession | null = null;
   readonly deviceId = deviceId();
 
   constructor(room: string) {
@@ -157,6 +190,7 @@ export class Conversation {
       handsfreeArmed: true,
       turns: [],
       toast: null,
+      practice: null,
     });
     setInterval(() => this.poll(), 200);
   }
@@ -196,6 +230,7 @@ export class Conversation {
   /** Called from the Start button (a user gesture: unlocks audio + asks for the mic). */
   async join(): Promise<void> {
     await this.player.unlock();
+    await this.practicePlayer.unlock();
     phoneVoice.unlock();
     try {
       await this.mic.start();
@@ -273,10 +308,23 @@ export class Conversation {
     this.room?.send({ t: 'provider', id, ts });
   }
 
-  /** Language my speech is translated into: the partner's, or the practice language when alone. */
+  /** Voice for translated speech in `lang` (female / male / like the speaker); shared with the partner. */
+  setVoice(lang: string, choice: VoiceChoice): void {
+    const voices = { ...this.state.settings.voices, [lang]: choice };
+    const ts = Date.now();
+    this.updateSettings({ voices, voicesTs: ts });
+    this.room?.send({ t: 'voices', voices, ts });
+  }
+
+  voiceFor(lang: string): VoiceChoice {
+    return voiceFor(this.state.settings.voices, lang);
+  }
+
+  /** Language my speech is translated into: the partner's, the practice partner's, or the practice language. */
   targetLanguage(): Language {
     const s = this.state;
-    return getLanguage(s.partnerOnline && s.partner ? s.partner.lang : s.settings.practiceLang);
+    if (s.partnerOnline && s.partner) return getLanguage(s.partner.lang);
+    return getLanguage(s.practice?.lang ?? s.settings.practiceLang);
   }
 
   inviteUrl(): string {
@@ -323,6 +371,11 @@ export class Conversation {
   async startTurn(trigger: 'tap' | 'voice'): Promise<void> {
     if (this.active) return;
     const s = this.state;
+    const practising = Boolean(s.practice && !s.partnerOnline);
+    if (practising && s.practice!.status !== 'listening') {
+      if (trigger === 'tap') this.toast(this.tr('{name} is still talking — wait a moment', { name: s.practice!.name }));
+      return;
+    }
     const source = getLanguage(s.settings.lang);
     const target = this.targetLanguage();
     const provider = s.provider;
@@ -357,6 +410,7 @@ export class Conversation {
       status: 'connecting',
       startedAt: Date.now(),
       phoneVoice: support.ttsFallback,
+      practice: practising,
     };
     this.addTurn(turn);
     this.store.set({ mic: 'connecting' });
@@ -366,7 +420,7 @@ export class Conversation {
     let active: ActiveTurn;
     const session = createSession(
       provider,
-      { source, target, support, voiceMode: s.settings.voiceMode, api: this.api },
+      { source, target, support, voice: voiceFor(s.settings.voices, target.id), api: this.api },
       {
         onTranscript: (t) => {
           this.patchTurn(turn.id, { source: t.source, translation: t.translation });
@@ -485,6 +539,15 @@ export class Conversation {
     this.active = null;
     this.speechRun = 0;
     this.store.set({ mic: 'idle' });
+    if (a.turn.practice && this.state.practice && !this.state.partnerOnline) {
+      // The practice partner "hears" what the interpreter made of it — just like a real person would.
+      const done = this.state.turns.find((x) => x.id === a.turn.id);
+      const heard = (done?.translation || done?.source || '').trim();
+      if (heard) {
+        this.practiceHistory.push({ who: 'user', text: heard });
+        void this.practiceSpeak();
+      }
+    }
   }
 
   private failTurn(a: ActiveTurn, message: string): void {
@@ -529,7 +592,7 @@ export class Conversation {
       return;
     }
     // Don't trigger on the partner's translation leaking from a loudspeaker.
-    if (this.player.playing || phoneVoice.speaking) {
+    if (this.player.playing || this.practicePlayer.playing || phoneVoice.speaking || (s.practice && s.practice.status !== 'listening')) {
       this.speechRun = 0;
       return;
     }
@@ -544,7 +607,7 @@ export class Conversation {
 
   private sendHello(): void {
     const s = this.state;
-    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, name: s.settings.name, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs });
+    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, name: s.settings.name, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs, voices: s.settings.voices, voicesTs: s.settings.voicesTs });
   }
 
   private onPartnerGone(): void {
@@ -564,9 +627,14 @@ export class Conversation {
           this.store.set({ provider: m.provider, providerTs: m.providerTs });
           saveJSON(PROVIDER_KEY, { id: m.provider, ts: m.providerTs });
         }
+        if (m.voices && (m.voicesTs ?? 0) > this.state.settings.voicesTs) this.updateSettings({ voices: m.voices, voicesTs: m.voicesTs });
+        if (this.state.practice) this.stopPractice();
         if (isNew) this.toast(this.tr('{name} joined ({lang})', { name: m.name || this.tr('Your partner'), lang: langName(getLanguage(m.lang), this.ui) }));
         break;
       }
+      case 'voices':
+        if (m.ts > this.state.settings.voicesTs) this.updateSettings({ voices: m.voices, voicesTs: m.ts });
+        break;
       case 'profile':
         this.store.set((s) => ({ partner: s.partner ? { ...s.partner, name: m.name, lang: m.lang } : { name: m.name, lang: m.lang, deviceId: '' } }));
         break;
@@ -640,6 +708,188 @@ export class Conversation {
     this.player.enqueue(pcm, rate);
   }
 
+  // ───────────────────────────── practice partner (AI) ─────────────────────────────
+  //
+  // A virtual partner who speaks the practice language. Its lines are written and voiced on the
+  // server (Gemini), then go through the selected translation model exactly like a real partner's
+  // voice would, so practising exercises the real pipeline in both directions.
+
+  get practiceAvailable(): boolean {
+    return Boolean(this.state.config?.practice);
+  }
+
+  startPractice(scenario: Scenario): void {
+    if (this.state.partnerOnline || this.active) return;
+    void this.player.unlock();
+    void this.practicePlayer.unlock();
+    const lang = getLanguage(this.state.settings.practiceLang);
+    const gender = this.voiceFor(lang.id) === 'male' ? 'male' : 'female';
+    const names = PRACTICE_NAMES[lang.id] ?? { female: 'Maria', male: 'Alex' };
+    this.practiceHistory = [];
+    this.store.set((s) => ({
+      practice: { name: names[gender], lang: lang.id, gender, scenario, status: 'thinking' },
+      turns: s.turns.filter((t) => !t.practice),
+    }));
+    void this.practiceSpeak();
+  }
+
+  stopPractice(): void {
+    this.practiceRun++;
+    this.practiceSession?.close();
+    this.practiceSession = null;
+    this.practicePlayer.stop();
+    if (this.state.practice) this.player.stop();
+    this.store.set((s) => ({ practice: null, partnerTurnLive: false, turns: s.turns.filter((t) => !t.practice) }));
+  }
+
+  private patchPractice(patch: Partial<PracticePartner>): void {
+    this.store.set((s) => (s.practice ? { practice: { ...s.practice, ...patch } } : {}));
+  }
+
+  private async practiceSpeak(): Promise<void> {
+    const p = this.state.practice;
+    if (!p) return;
+    const run = ++this.practiceRun;
+    this.patchPractice({ status: 'thinking' });
+    let line: { text: string; audio: string; rate: number };
+    try {
+      line = await this.api.post('/api/npc', { lang: p.lang, name: p.name, gender: p.gender, scenario: p.scenario, history: this.practiceHistory.slice(-16) });
+    } catch (err) {
+      if (run !== this.practiceRun) return;
+      this.patchPractice({ status: 'listening' });
+      this.toast(this.tr('Practice partner: {message}', { message: (err as Error).message }), 'error');
+      return;
+    }
+    if (run !== this.practiceRun || !this.state.practice) return;
+    this.practiceHistory.push({ who: 'npc', text: line.text });
+    // Wait until my own translation has finished playing, as a person would.
+    while (this.player.playing && run === this.practiceRun) await sleep(150);
+    if (run !== this.practiceRun) return;
+    await this.practiceTurn(run, toCaptureRate(base64ToInt16(line.audio), line.rate || CAPTURE_RATE));
+  }
+
+  /** The practice partner "speaks": its voice streams into the translator in real time. */
+  private async practiceTurn(run: number, pcm: Int16Array): Promise<void> {
+    const s = this.state;
+    const p = s.practice!;
+    const source = getLanguage(p.lang);
+    const target = getLanguage(s.settings.lang);
+    const provider = s.provider;
+    const providerName = PROVIDERS.find((x) => x.id === provider)?.name ?? provider;
+    const support = pairSupport(provider, source, target, s.settings.palabraModel, this.ui);
+    const turn: Turn = {
+      id: uid(),
+      mine: false,
+      name: p.name,
+      provider,
+      label: support.label,
+      srcLang: source.id,
+      tgtLang: target.id,
+      source: '',
+      translation: '',
+      status: 'connecting',
+      startedAt: Date.now(),
+      phoneVoice: support.ttsFallback,
+      practice: true,
+    };
+    this.addTurn(turn);
+    this.store.set({ partnerTurnLive: true });
+    this.patchPractice({ status: 'speaking' });
+    const end = (patch: Partial<Turn>) => {
+      if (run !== this.practiceRun) return;
+      this.practiceSession = null;
+      this.patchTurn(turn.id, patch);
+      this.store.set({ partnerTurnLive: false });
+      this.patchPractice({ status: 'listening' });
+    };
+    if (!support.ok || !this.isUsable(provider)) {
+      this.practicePlayer.enqueue(pcm, CAPTURE_RATE);
+      end({ status: 'error', error: support.notes[0] ?? this.tr("{provider} isn't set up yet — its API key is missing on the server (see Settings).", { provider: providerName }) });
+      return;
+    }
+
+    const m = { start: performance.now(), first: 0, last: 0, end: 0, samples: 0, rate: 24000 };
+    const session = createSession(
+      provider,
+      { source, target, support, voice: voiceFor(s.settings.voices, target.id), api: this.api },
+      {
+        onTranscript: (t) => {
+          if (run === this.practiceRun) this.patchTurn(turn.id, { source: t.source, translation: t.translation });
+        },
+        onAudio: (out, rate) => {
+          if (run !== this.practiceRun) return;
+          const now = performance.now();
+          if (!m.first) {
+            m.first = now;
+            this.patchTurn(turn.id, { hasAudio: true });
+          }
+          m.last = now;
+          m.samples += out.length;
+          m.rate = rate;
+          this.remember(turn.id, out, rate);
+          this.player.enqueue(out, rate);
+        },
+        onSpeakText: (text) => {
+          if (run !== this.practiceRun) return;
+          m.first ||= performance.now();
+          m.last = performance.now();
+          phoneVoice.speak(text, target.tts);
+        },
+        onError: (message) => {
+          if (run !== this.practiceRun) return;
+          this.patchTurn(turn.id, { error: message });
+          this.toast(message, 'error');
+        },
+        onInfo: (message) => this.toast(message),
+      },
+    );
+    this.practiceSession = session;
+    let failed: string | null = null;
+    const started = session.start().then(
+      () => {
+        if (run === this.practiceRun) this.patchTurn(turn.id, { status: 'live' });
+      },
+      (err: unknown) => {
+        failed = err instanceof Error ? err.message : String(err);
+      },
+    );
+
+    // Its own voice plays quietly while the translation streams, like hearing them across the table.
+    this.practicePlayer.enqueue(pcm, CAPTURE_RATE);
+    const frames: Int16Array[] = [];
+    for (let i = 0; i < pcm.length; i += FRAME_SAMPLES) frames.push(pcm.slice(i, i + FRAME_SAMPLES));
+    for (let i = 0; i < 6; i++) frames.push(new Int16Array(FRAME_SAMPLES)); // a short pause after the last word
+    const t0 = performance.now();
+    for (let i = 0; i < frames.length && run === this.practiceRun && !failed; i++) {
+      session.sendAudio(frames[i]);
+      const wait = t0 + (i + 1) * FRAME_MS - performance.now();
+      if (wait > 0) await sleep(wait);
+    }
+    await started;
+    if (run !== this.practiceRun) {
+      session.close();
+      return;
+    }
+    if (failed) {
+      session.close();
+      const message = `${providerName}: ${failed}`;
+      this.toast(message, 'error');
+      end({ status: 'error', error: message });
+      return;
+    }
+    m.end = performance.now();
+    this.patchTurn(turn.id, { status: 'finishing' });
+    try {
+      await session.finish();
+    } catch {
+      session.close();
+    }
+    const metrics: TurnMetrics = { tailMs: m.last > m.end ? m.last - m.end : 0 };
+    if (m.first) metrics.firstAudioMs = m.first - m.start;
+    if (m.samples) metrics.audioSec = m.samples / m.rate;
+    end({ status: 'done', metrics });
+  }
+
   // ───────────────────────────── replay ─────────────────────────────
 
   private remember(id: string, pcm: Int16Array, rate: number): void {
@@ -690,9 +940,23 @@ export class Conversation {
   }
 
   private poll(): void {
-    const playing = this.player.playing || phoneVoice.speaking;
+    const playing = this.player.playing || this.practicePlayer.playing || phoneVoice.speaking;
     if (playing !== this.state.playing) this.store.set({ playing });
   }
+}
+
+/** Linear resampling to the 16 kHz the translators take. */
+function toCaptureRate(pcm: Int16Array, rate: number): Int16Array {
+  if (rate === CAPTURE_RATE) return pcm;
+  const ratio = rate / CAPTURE_RATE;
+  const out = new Int16Array(Math.floor(pcm.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const x = i * ratio;
+    const j = Math.floor(x);
+    const f = x - j;
+    out[i] = Math.round(pcm[j] * (1 - f) + (pcm[Math.min(j + 1, pcm.length - 1)] ?? 0) * f);
+  }
+  return out;
 }
 
 function micErrorText(err: unknown, ui: Ui): string {

@@ -112,13 +112,13 @@ export class QwenSession extends TranslationSession {
   private configure(full: boolean): Promise<void> {
     const ws = this.ws!;
     const textOnly = this.opts.support.ttsFallback;
-    const clone = full && this.opts.voiceMode === 'clone' && !textOnly;
+    const clone = full && this.opts.voice === 'speaker' && !textOnly;
     const session: Record<string, unknown> = {
       output_modalities: textOnly ? ['text'] : ['text', 'audio'],
       translation: { language: this.opts.target.qwen?.code ?? 'en' },
     };
     if (!textOnly && full) {
-      session.audio = { output: { voice: clone ? 'default' : 'Tina' } };
+      session.audio = { output: { voice: clone ? 'default' : this.opts.voice === 'male' ? 'Harvey' : 'Tina' } };
       if (clone) {
         session.enable_voice_clone = true;
         session.voice_clone_options = { frequency: 'once' };

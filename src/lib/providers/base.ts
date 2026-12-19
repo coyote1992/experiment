@@ -1,4 +1,4 @@
-import type { Language, PairSupport } from '../languages';
+import type { Language, PairSupport, VoiceChoice } from '../languages';
 import type { ApiClient } from '../api';
 
 export interface TranscriptSnapshot {
@@ -21,7 +21,8 @@ export interface SessionOptions {
   source: Language;
   target: Language;
   support: PairSupport;
-  voiceMode: 'clone' | 'standard';
+  /** Voice of the translated speech (the listener's language). */
+  voice: VoiceChoice;
   api: ApiClient;
 }
 

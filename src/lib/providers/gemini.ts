@@ -56,7 +56,8 @@ export class GeminiSession extends TranslationSession {
   private turnCompleteAt = 0;
 
   async start(): Promise<void> {
-    const voice = this.opts.voiceMode === 'clone' ? null : 'Kore';
+    // Preset voices from Google's library; without one the model mirrors the speaker's voice.
+    const voice = this.opts.voice === 'speaker' ? null : this.opts.voice === 'male' ? 'Charon' : 'Kore';
     const tok = await this.opts.api.post<TokenResponse>('/api/gemini-token', { target: this.opts.target.gemini, voice });
     const ws = await openSocket(tok.wsUrl, 10000);
     this.ws = ws;

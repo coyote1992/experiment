@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { Conversation } from '../lib/conversation';
 import { useStore } from '../lib/store';
-import { PROVIDERS } from '../lib/languages';
+import { getLanguage, PROVIDERS, type VoiceChoice } from '../lib/languages';
 import { Icon, LanguageSelect, QR, Segmented, Sheet, Toggle } from './ui';
-import { linkLabels, t, type Ui } from '../lib/i18n';
+import { langName, linkLabels, t, type Ui } from '../lib/i18n';
 
 export function InviteSheet({ conv, ui, open, onClose }: { conv: Conversation; ui: Ui; open: boolean; onClose: () => void }) {
   const T = (en: string) => t(ui, en);
@@ -53,11 +53,14 @@ export function InviteSheet({ conv, ui, open, onClose }: { conv: Conversation; u
 }
 
 export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation; ui: Ui; open: boolean; onClose: () => void }) {
-  const T = (en: string) => t(ui, en);
+  const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const s = useStore(conv.store);
   const set = conv.updateSettings.bind(conv);
   const [code, setCode] = useState(conv.api.accessCode);
   const cfg = s.config;
+  // The two languages of this conversation: mine and the other side's.
+  const other = conv.targetLanguage();
+  const voiceLangs = [getLanguage(s.settings.lang), ...(other.id !== s.settings.lang ? [other] : [])];
 
   return (
     <Sheet open={open} onClose={onClose} ui={ui} title={T('Settings')}>
@@ -130,19 +133,28 @@ export function SettingsSheet({ conv, ui, open, onClose }: { conv: Conversation;
       </section>
 
       <section className="group">
+        <h3>{T('Voices')}</h3>
+        {voiceLangs.map((l) => (
+          <div className="field" key={l.id}>
+            <label>{T('{lang} voice', { lang: `${l.flag} ${langName(l, ui)}` })}</label>
+            <Segmented
+              size="sm"
+              value={conv.voiceFor(l.id)}
+              onChange={(v: VoiceChoice) => conv.setVoice(l.id, v)}
+              options={[
+                { value: 'female', label: T('Female') },
+                { value: 'male', label: T('Male') },
+                { value: 'speaker', label: T('Like the speaker') },
+              ]}
+            />
+          </div>
+        ))}
+        <small className="field-note">{T('Applies to every model and to both phones. "Like the speaker": Gemini copies the voice of whoever talks, Qwen clones it, Palabra picks a matching higher or lower voice.')}</small>
+      </section>
+
+      <section className="group">
         <h3>{T('Models')}</h3>
-        <div className="field">
-          <label>{T('Voice')}</label>
-          <Segmented
-            value={s.settings.voiceMode}
-            onChange={(voiceMode) => set({ voiceMode })}
-            options={[
-              { value: 'clone', label: T('Sounds like the speaker') },
-              { value: 'standard', label: T('Standard voice') },
-            ]}
-          />
-          <small>{T("Gemini mirrors the speaker's voice, Qwen clones it, Palabra picks a matching high/low voice.")}</small>
-        </div>
+
         <div className="field">
           <label>{T('Palabra model')}</label>
           <Segmented

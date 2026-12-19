@@ -101,7 +101,7 @@ for (const [name, p] of [['A', A], ['B', B]]) {
 
 const state = (p) => p.evaluate(() => {
   const s = window.tolmacs.state;
-  return { phase: s.phase, link: s.link, partnerOnline: s.partnerOnline, provider: s.provider, mic: s.mic, micError: s.micError, turns: s.turns, partner: s.partner, toast: s.toast, config: s.config };
+  return { phase: s.phase, link: s.link, partnerOnline: s.partnerOnline, provider: s.provider, mic: s.mic, micError: s.micError, turns: s.turns, partner: s.partner, toast: s.toast, config: s.config, practice: s.practice, voices: s.settings.voices };
 });
 async function waitFor(p, fn, timeout = 20000, label = 'condition') {
   const start = Date.now();
@@ -255,6 +255,18 @@ try {
   check('EN→TR: Qwen answers in Turkish speech (no phone-voice fallback)', /qwen session.update lang=tr modalities=text,audio/.test(trLog));
   check('EN→TR: Palabra uses its standard model (Delta2 has no Turkish)', /palabra set_task src=en tgt=tr model=standard/.test(trLog));
   check('TR→EN: Palabra source tr → target en-us', /palabra set_task src=tr tgt=en-us model=standard/.test(trLog));
+  check('Voices: Turkish is female on Gemini (Kore)', /gemini token .*target=tr voice=Kore/.test(trLog));
+  check('Voices: Turkish is female on Qwen (Tina)', /qwen session.update lang=tr .*clone=false voice=Tina/.test(trLog));
+  check('Voices: Turkish is female on Palabra (default_high)', /palabra set_task src=en tgt=tr .*voice=default_high/.test(trLog));
+  check('Voices: English is male on Palabra (default_low)', /palabra set_task src=tr tgt=en-us .*voice=default_low/.test(trLog));
+  {
+    // A voice change on one phone reaches the other
+    await A.evaluate(() => window.tolmacs.setVoice('tr', 'male'));
+    const sB = await waitFor(B, (s) => s.voices?.tr === 'male', 5000, 'B gets the voice change');
+    check('A voice change syncs to the partner phone', sB.voices.tr === 'male');
+    await B.evaluate(() => window.tolmacs.setVoice('tr', 'female'));
+    await waitFor(A, (s) => s.voices?.tr === 'female', 5000, 'A gets the voice change back');
+  }
 
   await sleep(800);
   await B.screenshot({ path: path.join(OUT, '5-listener-history.png') });
@@ -284,6 +296,40 @@ try {
     check('Model without a key is hidden from the switch', models.length === 2 && !models.some((m) => /qwen/i.test(m)), models.join(' | '));
     check('A remembered keyless model falls back to a working one', provider === 'gemini', provider);
     await D.screenshot({ path: path.join(OUT, '9-two-models.png') });
+    await ctx.close();
+  }
+
+  // ── AI practice partner: alone on a phone (English), a Turkish-speaking partner in a café
+  {
+    const ctx = await browser.newContext({ ...phone, locale: 'en-US' });
+    const P = await ctx.newPage();
+    P.on('pageerror', (e) => console.log('[P pageerror]', e.message));
+    await P.goto(`http://127.0.0.1:${PORT}/?code=letmein`);
+    await P.waitForSelector('button.btn-xl');
+    await P.click('button.btn-xl');
+    await P.waitForSelector('.practice-offer');
+    await sleep(300);
+    await P.screenshot({ path: path.join(OUT, '10-practice-offer.png') });
+    const logStart = log.length;
+    await P.locator('.chip', { hasText: 'Café' }).click();
+    const s1 = await waitFor(P, (s) => s.practice && s.turns.some((t) => !t.mine && t.status === 'done'), 30000, 'practice partner greets');
+    const greet = s1.turns.find((t) => !t.mine);
+    check('Practice partner (Elif, Turkish) greets first, translated to English with audio', s1.practice.name === 'Elif' && s1.practice.lang === 'tr' && greet.hasAudio && Boolean(greet.translation), `${s1.practice.name}: "${greet.translation}" src "${greet.source}" audio=${greet.hasAudio} metrics=${JSON.stringify(greet.metrics)}`);
+    await waitFor(P, (s) => s.practice?.status === 'listening' && !s.playing, 15000, 'practice partner listening');
+    await speakTurn(P, 3000);
+    const s2 = await waitFor(P, (s) => s.turns.filter((t) => !t.mine && t.status === 'done').length >= 2, 40000, 'practice partner answers');
+    const mine = s2.turns.find((t) => t.mine);
+    check('My answer is translated into Turkish and I hear it', mine.status === 'done' && mine.hasAudio && Boolean(mine.translation), `"${mine.translation}" audio=${mine.hasAudio}`);
+    const pLog = log.slice(logStart).join('\n');
+    check('Practice partner hears my translated words', /gemini npc .*line=2 heard="[^"]+"/.test(pLog), (pLog.match(/gemini npc .*line=2.*/) ?? [''])[0]);
+    check('Practice partner speaks with a female Turkish voice (Kore)', /gemini tts .*voice=Kore format=audio\/l16@16000/.test(pLog));
+    check('Practice partner uses the fast model with minimal thinking', /gemini npc model=gemini-helium thinking=minimal/.test(pLog));
+    check('Translations: Turkish female (Kore), English male (Charon)', /gemini token .*target=tr voice=Kore/.test(pLog) && /gemini token .*target=en voice=Charon/.test(pLog));
+    await sleep(600);
+    await P.screenshot({ path: path.join(OUT, '11-practice.png') });
+    await P.locator('button[aria-label="End practice"]').click();
+    const s3 = await state(P);
+    check('Ending practice clears it and shows the invite again', !s3.practice && s3.turns.length === 0 && (await P.locator('.invite-inline').count()) === 1);
     await ctx.close();
   }
 

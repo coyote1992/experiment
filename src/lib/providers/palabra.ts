@@ -57,7 +57,7 @@ export class PalabraSession extends TranslationSession {
   }
 
   private buildTask(): Record<string, unknown> {
-    const { source, target, support, voiceMode } = this.opts;
+    const { source, target, support, voice } = this.opts;
     const delta2 = support.palabraModel === 'delta2';
     const src = delta2 ? source.delta2!.src : source.palabra!.src!;
     const tgt = delta2 ? target.delta2!.tgt : target.palabra!.tgt!;
@@ -66,10 +66,11 @@ export class PalabraSession extends TranslationSession {
       translate_partial_transcriptions: false,
       speech_generation: {
         voice_cloning: false,
-        voice_id: 'default_low',
+        // Palabra's default voices per language: high = female, low = male.
+        voice_id: voice === 'female' ? 'default_high' : 'default_low',
         voice_timbre_detection: {
-          // Picks a higher or lower voice to match the speaker.
-          enabled: voiceMode === 'clone',
+          // 'Like the speaker': pick the high or low voice to match whoever is talking.
+          enabled: voice === 'speaker',
           high_timbre_voices: ['default_high'],
           low_timbre_voices: ['default_low'],
         },

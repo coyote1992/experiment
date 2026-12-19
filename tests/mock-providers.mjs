@@ -40,10 +40,27 @@ function readBody(req) {
 
 // ─────────────── Gemini (Live API + auth_tokens) ───────────────
 export function startGemini(port) {
+  let npcLines = 0;
   const server = http.createServer(async (req, res) => {
+    // Interactions API: the practice partner's text model and TTS.
+    if (req.method === 'POST' && req.url === '/v1beta/interactions') {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (/tts/.test(body.model)) {
+        const rate = body.response_format?.sample_rate ?? 24000;
+        note(`gemini tts model=${body.model} voice=${body.generation_config?.speech_config?.[0]?.voice} format=${body.response_format?.mime_type}@${rate} text="${body.input?.[0]?.content?.[0]?.text}"`);
+        const pcm = sine(rate * 2, rate, 220, 7000); // 2 s of "speech"
+        return res.end(JSON.stringify({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'audio', mime_type: 'audio/l16', data: pcm.toString('base64') }] }] }));
+      }
+      npcLines++;
+      const heard = /Them: ([^\n]*)\n\nWrite/.exec(body.input ?? '')?.[1] ?? '';
+      note(`gemini npc model=${body.model} thinking=${body.generation_config?.thinking_level} line=${npcLines} heard="${heard}"`);
+      const text = npcLines === 1 ? 'Merhaba! Hoş geldiniz, ne alırsınız?' : 'Tabii, hemen getiriyorum.';
+      return res.end(JSON.stringify({ status: 'completed', steps: [{ type: 'thought', signature: 'x' }, { type: 'model_output', content: [{ type: 'text', text }] }] }));
+    }
     if (req.method === 'POST' && /\/v1beta\/auth_tokens$/.test(req.url)) {
       const body = JSON.parse((await readBody(req)) || '{}');
-      note(`gemini token key=${req.headers['x-goog-api-key']} target=${body.bidiGenerateContentSetup?.generationConfig?.translationConfig?.targetLanguageCode}`);
+      note(`gemini token key=${req.headers['x-goog-api-key']} target=${body.bidiGenerateContentSetup?.generationConfig?.translationConfig?.targetLanguageCode} voice=${body.bidiGenerateContentSetup?.generationConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName ?? 'mirror'}`);
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ name: 'auth_tokens/mock123' }));
     }
@@ -124,7 +141,7 @@ export function startQwen(port, { rejectDirect = false } = {}) {
       const ev = JSON.parse(raw.toString());
       if (ev.type === 'session.update') {
         textOnly = JSON.stringify(ev.session.output_modalities) === '["text"]';
-        note(`qwen session.update lang=${ev.session.translation?.language} modalities=${ev.session.output_modalities} clone=${Boolean(ev.session.enable_voice_clone)}`);
+        note(`qwen session.update lang=${ev.session.translation?.language} modalities=${ev.session.output_modalities} clone=${Boolean(ev.session.enable_voice_clone)} voice=${ev.session.audio?.output?.voice ?? '-'}`);
         ws.send(JSON.stringify({ type: 'session.updated', session: ev.session }));
       } else if (ev.type === 'input_audio_buffer.append') {
         appends++;
@@ -184,7 +201,7 @@ export function startPalabra(port) {
       const msg = JSON.parse(raw.toString());
       if (msg.message_type === 'set_task') {
         const t = msg.data.pipeline.translations[0];
-        note(`palabra set_task src=${msg.data.pipeline.transcription.source_language} tgt=${t.target_language} model=${t.translation_model ?? 'standard'} in=${msg.data.input_stream.source.format}@${msg.data.input_stream.source.sample_rate}`);
+        note(`palabra set_task src=${msg.data.pipeline.transcription.source_language} tgt=${t.target_language} model=${t.translation_model ?? 'standard'} in=${msg.data.input_stream.source.format}@${msg.data.input_stream.source.sample_rate} voice=${t.speech_generation?.voice_timbre_detection?.enabled ? 'timbre' : t.speech_generation?.voice_id}`);
         // data delivered as a JSON string, like some real server messages
         ws.send(JSON.stringify({ message_type: 'task_status', data: JSON.stringify({ command: 'set_task', event: 'started', task_status: 'running' }) }));
       } else if (msg.message_type === 'input_audio_data') {

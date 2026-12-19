@@ -1016,3 +1016,81 @@ p {
     transition: none !important;
   }
 }
+
+/* ── AI practice partner ── */
+.waiting {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.waiting .invite-inline {
+  margin: 0;
+}
+.practice-offer {
+  border-top: 1px dashed var(--line);
+  padding-top: 12px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.practice-offer p {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.practice-offer b {
+  color: var(--text);
+}
+.chips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 420px;
+  width: 100%;
+  margin: 0 auto;
+}
+.chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 7px 4px 6px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip-icon {
+  font-size: 20px;
+  line-height: 1.2;
+}
+.chip:hover,
+.chip:focus-visible {
+  border-color: var(--partner);
+}
+.ai-badge {
+  margin-left: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--partner);
+  background: rgba(47, 216, 192, 0.12);
+  border-radius: 999px;
+  padding: 2px 7px;
+  vertical-align: 2px;
+}
+.icon-btn.sm {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}

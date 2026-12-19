@@ -4,6 +4,8 @@ export interface ServerConfig {
   models: { gemini: string; qwen: string; palabra: string };
   iceServers: RTCIceServer[] | null;
   peer: { host: string | null; port: number | null; path: string | null; key: string | null };
+  /** The AI practice partner is available (needs the Gemini key). */
+  practice?: boolean;
 }
 
 export class ApiError extends Error {

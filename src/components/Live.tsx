@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Conversation, Turn } from '../lib/conversation';
+import type { Conversation, Scenario, Turn } from '../lib/conversation';
 import { useStore } from '../lib/store';
 import { getLanguage, pairSupport, PROVIDERS, type ProviderId } from '../lib/languages';
 import { formatSeconds } from '../lib/util';
@@ -25,6 +25,13 @@ function useLevel(read: () => number) {
   return ref;
 }
 
+const SCENARIOS: { id: Scenario; icon: string; label: string }[] = [
+  { id: 'cafe', icon: '☕', label: 'Café' },
+  { id: 'taxi', icon: '🚕', label: 'Taxi' },
+  { id: 'hotel', icon: '🏨', label: 'Hotel' },
+  { id: 'chat', icon: '👋', label: 'Chat' },
+];
+
 function initials(name: string, fallback: string) {
   const n = name.trim();
   return (n ? n[0] : fallback).toUpperCase();
@@ -38,8 +45,10 @@ export function Live({ conv }: { conv: Conversation }) {
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const target = conv.targetLanguage();
   const support = pairSupport(s.provider, me, target, s.settings.palabraModel, ui);
-  const partnerName = s.partner?.name || '';
-  const partnerLang = s.partner ? getLanguage(s.partner.lang) : null;
+  // The AI practice partner stands in for a real one until somebody joins.
+  const practice = !s.partnerOnline ? s.practice : null;
+  const partnerName = practice?.name || s.partner?.name || '';
+  const partnerLang = practice ? getLanguage(practice.lang) : s.partner ? getLanguage(s.partner.lang) : null;
   const myTurns = s.turns.filter((t) => t.mine);
   const partnerTurns = s.turns.filter((t) => !t.mine);
   const partnerSpeaking = s.partnerTurnLive || s.playing;
@@ -58,6 +67,8 @@ export function Live({ conv }: { conv: Conversation }) {
   const linkText = linkLabels(ui);
   let partnerStatus = linkText[s.link];
   if (s.link === 'connected') partnerStatus = partnerSpeaking ? T('Speaking…') : T('Listening');
+  if (practice) partnerStatus = practice.status === 'thinking' ? T('Thinking…') : practice.status === 'speaking' || partnerSpeaking ? T('Speaking…') : T('Listening');
+  const practiceLang = getLanguage(s.settings.practiceLang);
 
   return (
     <div className="live">
@@ -82,26 +93,55 @@ export function Live({ conv }: { conv: Conversation }) {
 
       <section className={`panel partner ${partnerSpeaking ? 'speaking' : ''}`} aria-label={T('Your partner')}>
         <div className="panel-head">
-          <div className="avatar partner-av">{initials(s.partner?.name ?? '', partnerLang?.flag ?? '?')}</div>
+          <div className="avatar partner-av">{initials(partnerName, partnerLang?.flag ?? '?')}</div>
           <div className="who">
-            <div className="name">{partnerName || T('Partner')}</div>
+            <div className="name">
+              {partnerName || T('Partner')}
+              {practice ? <span className="ai-badge">{T('AI practice partner')}</span> : null}
+            </div>
             <div className="sub">
               {partnerLang ? `${partnerLang.flag} ${partnerLang.native} · ${partnerStatus}` : partnerStatus}
             </div>
           </div>
           <IncomingLevel conv={conv} />
+          {practice ? (
+            <button type="button" className="icon-btn sm" onClick={() => conv.stopPractice()} aria-label={T('End practice')} title={T('End practice')}>
+              <Icon name="close" size={18} />
+            </button>
+          ) : null}
         </div>
         <TurnList turns={partnerTurns} conv={conv} ui={ui} perspective="partner">
-          {!s.partnerOnline && partnerTurns.length === 0 ? (
-            <div className="invite-inline">
-              <QR text={conv.inviteUrl()} size={136} />
-              <div>
-                <h3>{T('Invite your partner')}</h3>
-                <p>{T('Let them scan this code, or send them the link.')}</p>
-                <button type="button" className="btn btn-sm" onClick={() => setSheet('invite')}>
-                  <Icon name="share" size={18} /> {T('Share link')}
-                </button>
+          {practice ? (
+            <p className="empty">{T('{name} is starting the conversation…', { name: practice.name })}</p>
+          ) : !s.partnerOnline && partnerTurns.length === 0 ? (
+            <div className="waiting">
+              <div className="invite-inline">
+                <QR text={conv.inviteUrl()} size={conv.practiceAvailable ? 116 : 136} />
+                <div>
+                  <h3>{T('Invite your partner')}</h3>
+                  <p>{T('Let them scan this code, or send them the link.')}</p>
+                  <button type="button" className="btn btn-sm" onClick={() => setSheet('invite')}>
+                    <Icon name="share" size={18} /> {T('Share link')}
+                  </button>
+                </div>
               </div>
+              {conv.practiceAvailable && practiceLang.id !== me.id ? (
+                <div className="practice-offer">
+                  <p>
+                    <b>{T('Or practise first')}</b> {T('with an AI partner ({lang})', { lang: `${practiceLang.flag} ${langName(practiceLang, ui)}` })}
+                  </p>
+                  <div className="chips">
+                    {SCENARIOS.map((sc) => (
+                      <button key={sc.id} type="button" className="chip" onClick={() => conv.startPractice(sc.id)}>
+                        <span className="chip-icon" aria-hidden>
+                          {sc.icon}
+                        </span>
+                        {T(sc.label)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : (
             <p className="empty">
@@ -129,7 +169,9 @@ export function Live({ conv }: { conv: Conversation }) {
           <p className="empty">
             {s.partnerOnline
               ? T('Tap the mic and speak {me}. {name} hears {target}.', { me: langName(me, ui), name: partnerName || T('Your partner'), target: langName(target, ui) })
-              : T("Alone for now? Try it: tap the mic, speak, and you'll hear the {target} translation yourself.", { target: langName(target, ui) })}
+              : practice
+                ? T('Listen to {name}, then tap the mic and answer in {me}. You hear your {target} translation too.', { name: practice.name, me: langName(me, ui), target: langName(target, ui) })
+                : T("Alone for now? Try it: tap the mic, speak, and you'll hear the {target} translation yourself.", { target: langName(target, ui) })}
           </p>
         </TurnList>
         <div className="mic-area">
@@ -229,7 +271,7 @@ function MicButton({ conv, ui }: { conv: Conversation; ui: Ui }) {
   const s = useStore(conv.store);
   const ref = useLevel(useRef(() => (conv.mic.active ? conv.mic.level : 0)).current);
   const handsfree = s.settings.talkMode === 'handsfree';
-  const partnerBusy = s.partnerTurnLive || s.playing;
+  const partnerBusy = s.partnerTurnLive || s.playing || (!s.partnerOnline && s.practice?.status === 'thinking');
 
   let label: string;
   if (s.micError && !conv.mic.active) label = T('Microphone blocked — tap to try again');

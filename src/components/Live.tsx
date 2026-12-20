@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { delayLabel, practiceName, type Conversation, type Scenario, type SoloSide, type Turn } from '../lib/conversation';
 import { useStore } from '../lib/store';
-import { DELAYS, getLanguage, pairSupport, type Delay } from '../lib/languages';
+import { delayModel, DELAYS, getLanguage, pairSupport, PROVIDERS, type Delay, type ProviderId } from '../lib/languages';
 import { formatSeconds } from '../lib/util';
 import { langName, langTitle, linkLabels, t, uiFor, type Ui } from '../lib/i18n';
 import { Bars, Icon, QR, Segmented } from './ui';
@@ -46,7 +46,7 @@ export function Live({ conv }: { conv: Conversation }) {
   const ui = uiFor(s.settings.lang);
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const target = conv.targetLanguage();
-  const support = pairSupport(s.provider, target, ui);
+  const support = pairSupport(s.provider, me, target, ui);
   // The AI practice partner stands in for a real one until somebody joins.
   const practice = !s.partnerOnline ? s.practice : null;
   const partnerName = practice ? practiceName(practice.lang, ui) : T('Your partner');
@@ -180,31 +180,45 @@ const DELAY_HINTS: Record<Delay, string> = {
 };
 
 /**
- * Top right: the delay switch (Live · 2 s · 4 s; two phones only, on one phone the translation
- * plays when the speaker taps Done), and while test mode is on, a chip that turns it off.
+ * Top right: the model switch (Gemini · Palabra, both on their newest model), and under it, on two
+ * phones, that model's delay (Live · 2 s · 4 s). On one phone the translation plays when the
+ * speaker taps Done, so there is no delay switch.
  */
 export function TopControls({ conv, ui, delay }: { conv: Conversation; ui: Ui; delay: boolean }) {
   const s = useStore(conv.store);
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
+  const options = providerOptionsFor(conv, s.provider, T);
   return (
     <div className="top-controls">
-      {s.provider === 'echo' ? (
-        <button type="button" className="test-chip" onClick={() => conv.setTestMode(false)} title={T('Leave test mode')} aria-label={T('Leave test mode')}>
-          {T('Test')} <Icon name="close" size={14} />
-        </button>
-      ) : null}
+      {options.length > 1 ? <Segmented size="sm" className="model-seg" ariaLabel={T('Translation model')} value={s.provider} options={options} onChange={(v) => conv.setProvider(v)} /> : null}
       {delay ? (
         <Segmented
           size="sm"
           className="delay-seg"
           ariaLabel={T('Translation delay')}
-          value={s.delay}
+          value={s.delays[delayModel(s.provider)]}
           options={DELAYS.map((ms) => ({ value: ms, label: delayLabel(ms, ui), title: T(DELAY_HINTS[ms]) }))}
           onChange={(ms) => conv.setDelay(ms)}
         />
       ) : null}
     </div>
   );
+}
+
+/**
+ * The model switch's options. A model without an API key on the server is left out until one is
+ * added (if neither has a key, both are shown, flagged). While test mode is on it is a third option.
+ */
+export function providerOptionsFor(conv: Conversation, current: ProviderId, T: (en: string, vars?: Record<string, string>) => string) {
+  const anyUsable = PROVIDERS.some((p) => conv.isUsable(p.id));
+  const options: { value: ProviderId; label: string; dot: boolean; title: string }[] = PROVIDERS.filter((p) => !anyUsable || conv.isUsable(p.id) || p.id === current).map((p) => ({
+    value: p.id,
+    label: p.name,
+    dot: !conv.isUsable(p.id),
+    title: conv.isUsable(p.id) ? p.model : T('{model} — API key not set yet', { model: p.model }),
+  }));
+  if (current === 'echo') options.push({ value: 'echo', label: T('Test'), dot: false, title: T('Connection test (no AI)') });
+  return options;
 }
 
 /**
@@ -283,7 +297,7 @@ function Caption({ turn, conv, ui, perspective, now }: { turn: Turn; conv: Conve
       ) : null}
       {turn.error ? <p className="cap-error">{turn.error}</p> : null}
       <footer className="cap-meta">
-        {turn.provider === 'echo' ? <span>{T(turn.label)}</span> : null}
+        <span>{T(turn.label)}</span>
         {turn.metrics?.firstAudioMs !== undefined ? <span title={T('From when you started speaking to the first translated sound')}>{T('first sound {s}', { s: formatSeconds(turn.metrics.firstAudioMs) })}</span> : null}
         {turn.metrics?.tailMs ? <span title={T('From pressing stop to the last translated sound')}>{T('tail {s}', { s: formatSeconds(turn.metrics.tailMs) })}</span> : null}
         {turn.hasAudio && conv.canReplay(turn.id) && !live ? (

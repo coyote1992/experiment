@@ -1,7 +1,7 @@
 import { ApiClient, ApiError, type ServerConfig } from './api';
 import { MicCapture } from './audio/capture';
 import { PcmPlayer, SmoothFeed } from './audio/player';
-import { DEFAULT_DELAY, defaultPartnerLanguage, DELAYS, getLanguage, guessLanguage, pairSupport, voiceFor, type Delay, type Language, type ProviderId, type VoiceChoice } from './languages';
+import { DEFAULT_DELAYS, defaultPartnerLanguage, delayModel, DELAYS, getLanguage, guessLanguage, pairSupport, PROVIDERS, voiceFor, type Delay, type Delays, type Language, type ModelId, type ProviderId, type VoiceChoice } from './languages';
 import { langName, t, uiFor, type Ui } from './i18n';
 import type { PeerMessage, TurnMetrics, Voices } from './protocol';
 import { CAPTURE_RATE, FRAME_MS, FRAME_SAMPLES } from './audio/capture';
@@ -78,11 +78,11 @@ export interface State {
   config: ServerConfig | null;
   configError: string | null;
   settings: Settings;
-  /** Gemini, or the connection test; shared by both phones (newest change wins). */
+  /** Gemini, Palabra or the connection test; shared by both phones (newest change wins). */
   provider: ProviderId;
   providerTs: number;
-  /** How long the listener's phone holds the translation before playing it; shared by both phones. */
-  delay: Delay;
+  /** How long the listener's phone holds the translation before playing it, per model; shared by both phones. */
+  delays: Delays;
   delayTs: number;
   link: LinkStatus;
   rtt: number | null;
@@ -121,7 +121,7 @@ interface ActiveTurn {
 
 const SETTINGS_KEY = 'tolmacs.settings';
 const PROVIDER_KEY = 'tolmacs.provider';
-const DELAY_KEY = 'tolmacs.delay';
+const DELAY_KEY = 'tolmacs.delays';
 const DEVICE_KEY = 'tolmacs.device';
 const AUDIO_SLICE = 4800; // 200 ms at 24 kHz per data-channel message
 
@@ -165,24 +165,26 @@ export class Conversation {
   private practiceRun = 0;
   private practiceHistory: { who: 'npc' | 'user'; text: string }[] = [];
   private practiceSession: TranslationSession | null = null;
-  /** Per turn: Gemini's translated sound, held for the chosen delay so it plays smoothly (see SmoothFeed). */
-  private smooth = new Map<string, SmoothFeed>();
+  /** Per turn: the translated sound, held for its model's delay so it plays smoothly (see SmoothFeed). */
+  private smooth = new Map<string, { feed: SmoothFeed; model: ModelId }>();
+  /** The model to go back to when test mode is turned off. */
+  private modelBeforeTest: ModelId = 'gemini';
   readonly deviceId = deviceId();
 
   constructor(room: string) {
     const savedProvider = loadJSON<{ id: string; ts: number }>(PROVIDER_KEY, { id: 'gemini', ts: 0 });
-    const savedDelay = loadJSON<{ ms: number; ts: number }>(DELAY_KEY, { ms: DEFAULT_DELAY, ts: 0 });
+    const savedDelays = loadJSON<{ delays: unknown; ts: number }>(DELAY_KEY, { delays: null, ts: 0 });
     this.store = new Store<State>({
       phase: 'lobby',
       room,
       config: null,
       configError: null,
       settings: { ...defaultSettings(), ...loadJSON<Partial<Settings>>(SETTINGS_KEY, {}) },
-      // Earlier versions also offered Qwen and Palabra: anything but the connection test is Gemini now.
-      provider: savedProvider.id === 'echo' ? 'echo' : 'gemini',
+      // Earlier versions also offered Qwen: anything unknown is Gemini now.
+      provider: isProvider(savedProvider.id) ? savedProvider.id : 'gemini',
       providerTs: savedProvider.ts,
-      delay: isDelay(savedDelay.ms) ? savedDelay.ms : DEFAULT_DELAY,
-      delayTs: savedDelay.ts,
+      delays: readDelays(savedDelays.delays) ?? DEFAULT_DELAYS,
+      delayTs: savedDelays.ts,
       link: 'starting',
       rtt: null,
       partner: null,
@@ -205,16 +207,21 @@ export class Conversation {
 
   // ───────────────────────────── setup ─────────────────────────────
 
-  /** Gemini can be used if the server has its key (before the config loads, assume yes); the test always. */
+  /** A model can be used if the server has its key (before the config loads, assume yes); the test always. */
   isUsable(id: ProviderId): boolean {
     const cfg = this.state.config;
-    return id === 'echo' || !cfg || Boolean(cfg.providers.gemini);
+    return id === 'echo' || !cfg || Boolean(cfg.providers[id]);
   }
 
   async loadConfig(): Promise<void> {
     try {
       const config = await this.api.config();
       this.store.set({ config, configError: null });
+      // A remembered model whose key has since gone (or never came) falls back to one that works.
+      if (!this.isUsable(this.state.provider)) {
+        const fallback = PROVIDERS.find((p) => config.providers[p.id]);
+        if (fallback) this.store.set({ provider: fallback.id });
+      }
     } catch (err) {
       this.store.set({ configError: (err as Error).message });
     }
@@ -357,30 +364,42 @@ export class Conversation {
     if (!this.active) this.store.set((s) => ({ soloSide: s.soloSide === 'me' ? 'other' : 'me' }));
   }
 
-  /** Test mode: your voice goes through untranslated (no AI, no credits). Shared with the partner. */
-  setTestMode(on: boolean): void {
-    const id: ProviderId = on ? 'echo' : 'gemini';
+  /** The model switch (Gemini / Palabra) or the connection test; changes it for both phones. */
+  setProvider(id: ProviderId): void {
+    if (id !== 'echo') this.modelBeforeTest = id;
+    else if (this.state.provider !== 'echo') this.modelBeforeTest = delayModel(this.state.provider);
     const ts = Date.now();
     this.store.set({ provider: id, providerTs: ts });
     saveJSON(PROVIDER_KEY, { id, ts });
     this.room?.send({ t: 'provider', id, ts });
   }
 
-  /** Live, 2 s or 4 s: how long the listener's phone holds the translation first. Shared with the partner. */
-  setDelay(ms: Delay): void {
-    if (!isDelay(ms)) return;
-    const ts = Date.now();
-    this.applyDelay(ms, ts);
-    this.room?.send({ t: 'delay', ms, ts });
+  /** Test mode: your voice goes through untranslated (no AI, no credits). Off: back to the model used before. */
+  setTestMode(on: boolean): void {
+    this.setProvider(on ? 'echo' : this.isUsable(this.modelBeforeTest) ? this.modelBeforeTest : 'gemini');
   }
 
-  private applyDelay(ms: Delay, ts: number): void {
-    this.store.set({ delay: ms, delayTs: ts });
-    saveJSON(DELAY_KEY, { ms, ts });
+  /** The current model's delay (Live, 2 s or 4 s). */
+  get delay(): Delay {
+    return this.state.delays[delayModel(this.state.provider)];
+  }
+
+  /** Live, 2 s or 4 s for the current model: how long the listener's phone holds its translation first. Shared with the partner. */
+  setDelay(ms: Delay): void {
+    if (!isDelay(ms)) return;
+    const delays = { ...this.state.delays, [delayModel(this.state.provider)]: ms };
+    const ts = Date.now();
+    this.applyDelays(delays, ts);
+    this.room?.send({ t: 'delay', delays, ts });
+  }
+
+  private applyDelays(delays: Delays, ts: number): void {
+    this.store.set({ delays, delayTs: ts });
+    saveJSON(DELAY_KEY, { delays, ts });
     // A turn that is playing right now follows the new setting too.
-    for (const f of this.smooth.values()) {
-      f.ms = ms;
-      if (ms === 0) f.flush();
+    for (const { feed, model } of this.smooth.values()) {
+      feed.ms = delays[model];
+      if (feed.ms === 0) feed.flush();
     }
   }
 
@@ -455,14 +474,14 @@ export class Conversation {
     const source = solo ? this.sideLanguage(side) : getLanguage(s.settings.lang);
     const target = solo ? this.sideLanguage(side === 'me' ? 'other' : 'me') : this.targetLanguage();
     const provider = s.provider;
-    const support = pairSupport(provider, target, this.ui);
-    const providerName = provider === 'echo' ? this.tr('Connection test (no AI)') : 'Gemini';
+    const support = pairSupport(provider, source, target, this.ui);
+    const providerName = modelName(provider, this.ui);
     if (!support.ok) {
       this.toast(support.notes[0] ?? this.tr('This language pair is not supported'), 'error');
       return;
     }
     if (!this.isUsable(provider)) {
-      this.toast(this.tr("Gemini isn't set up yet — its API key is missing on the server (see Settings)."), 'error');
+      this.toast(this.tr("{provider} isn't set up yet — its API key is missing on the server (see Settings).", { provider: providerName }), 'error');
       return;
     }
     if (!this.mic.active) {
@@ -505,7 +524,7 @@ export class Conversation {
     let active: ActiveTurn;
     const session = createSession(
       provider,
-      { source, target, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
+      { source, target, support, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
       {
         onTranscript: (t) => {
           this.patchTurn(turn.id, { source: t.source, translation: t.translation });
@@ -524,7 +543,7 @@ export class Conversation {
             const part = pcm.slice(i, i + AUDIO_SLICE);
             this.room?.send({ t: 'audio', id: turn.id, rate, pcm: part.buffer });
           }
-          play(() => this.playTranslation(turn.id, pcm, rate));
+          play(() => this.playTranslation(turn.id, provider, pcm, rate));
         },
         onError: (message) => {
           this.patchTurn(turn.id, { error: message });
@@ -667,7 +686,7 @@ export class Conversation {
 
   private sendHello(): void {
     const s = this.state;
-    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs, delay: s.delay, delayTs: s.delayTs, speakerVoices: s.settings.speakerVoices, speakerVoicesTs: s.settings.speakerVoicesTs });
+    this.room?.send({ t: 'hello', v: 1, deviceId: this.deviceId, lang: s.settings.lang, provider: s.provider, providerTs: s.providerTs, delays: s.delays, delayTs: s.delayTs, speakerVoices: s.settings.speakerVoices, speakerVoicesTs: s.settings.speakerVoicesTs });
   }
 
   private onPartnerGone(): void {
@@ -687,7 +706,8 @@ export class Conversation {
           this.store.set({ provider: m.provider, providerTs: m.providerTs });
           saveJSON(PROVIDER_KEY, { id: m.provider, ts: m.providerTs });
         }
-        if (m.delay !== undefined && isDelay(m.delay) && (m.delayTs ?? 0) > this.state.delayTs) this.applyDelay(m.delay, m.delayTs ?? 0);
+        const delays = readDelays(m.delays);
+        if (delays && (m.delayTs ?? 0) > this.state.delayTs) this.applyDelays(delays, m.delayTs ?? 0);
         if (m.speakerVoices && (m.speakerVoicesTs ?? 0) > this.state.settings.speakerVoicesTs) this.updateSettings({ speakerVoices: m.speakerVoices, speakerVoicesTs: m.speakerVoicesTs });
         if (this.state.practice) this.stopPractice();
         if (isNew) this.toast(this.tr('Your partner joined ({lang})', { lang: langName(getLanguage(m.lang), this.ui) }));
@@ -703,15 +723,19 @@ export class Conversation {
         if (m.ts > this.state.providerTs && isProvider(m.id) && this.isUsable(m.id)) {
           this.store.set({ provider: m.id, providerTs: m.ts });
           saveJSON(PROVIDER_KEY, { id: m.id, ts: m.ts });
-          this.toast(this.tr(m.id === 'echo' ? 'Your partner turned on test mode' : 'Your partner turned off test mode'));
+          if (m.id === 'echo') this.toast(this.tr('Your partner turned on test mode'));
+          else this.toast(this.tr('Model switched to {name}', { name: modelName(m.id, this.ui) }));
         }
         break;
-      case 'delay':
-        if (m.ts > this.state.delayTs && isDelay(m.ms)) {
-          this.applyDelay(m.ms, m.ts);
-          this.toast(this.tr('Your partner set the translation delay: {value}', { value: delayLabel(m.ms, this.ui) }));
+      case 'delay': {
+        const delays = readDelays(m.delays);
+        if (m.ts > this.state.delayTs && delays) {
+          const changed = PROVIDERS.find((p) => delays[p.id] !== this.state.delays[p.id]);
+          this.applyDelays(delays, m.ts);
+          if (changed) this.toast(this.tr('Your partner set the translation delay: {value}', { value: `${changed.name} · ${delayLabel(delays[changed.id], this.ui)}` }));
         }
         break;
+      }
       case 'turn':
         if (m.phase === 'start') {
           this.player.stop();
@@ -740,7 +764,7 @@ export class Conversation {
       case 'audio': {
         const pcm = new Int16Array(m.pcm);
         const t = this.state.turns.find((x) => x.id === m.id);
-        this.playTranslation(m.id, pcm, m.rate);
+        this.playTranslation(m.id, t?.provider, pcm, m.rate);
         this.remember(m.id, pcm, m.rate);
         if (t && !t.hasAudio) this.patchTurn(m.id, { hasAudio: true });
         break;
@@ -841,8 +865,8 @@ export class Conversation {
     const source = getLanguage(p.lang);
     const target = getLanguage(s.settings.lang);
     const provider = s.provider;
-    const providerName = provider === 'echo' ? this.tr('Connection test (no AI)') : 'Gemini';
-    const support = pairSupport(provider, target, this.ui);
+    const providerName = modelName(provider, this.ui);
+    const support = pairSupport(provider, source, target, this.ui);
     const turn: Turn = {
       id: uid(),
       mine: false,
@@ -869,14 +893,14 @@ export class Conversation {
     };
     if (!support.ok || !this.isUsable(provider)) {
       this.practicePlayer.enqueue(pcm, CAPTURE_RATE);
-      end({ status: 'error', error: support.notes[0] ?? this.tr("Gemini isn't set up yet — its API key is missing on the server (see Settings).") });
+      end({ status: 'error', error: support.notes[0] ?? this.tr("{provider} isn't set up yet — its API key is missing on the server (see Settings).", { provider: providerName }) });
       return;
     }
 
     const m = { start: performance.now(), first: 0, last: 0, end: 0, samples: 0, rate: 24000 };
     const session = createSession(
       provider,
-      { source, target, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
+      { source, target, support, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
       {
         onTranscript: (t) => {
           if (run === this.practiceRun) this.patchTurn(turn.id, { source: t.source, translation: t.translation });
@@ -892,7 +916,7 @@ export class Conversation {
           m.samples += out.length;
           m.rate = rate;
           this.remember(turn.id, out, rate);
-          this.playTranslation(turn.id, out, rate);
+          this.playTranslation(turn.id, provider, out, rate);
         },
         onError: (message) => {
           if (run !== this.practiceRun) return;
@@ -952,31 +976,32 @@ export class Conversation {
   // ───────────────────────────── playback ─────────────────────────────
 
   /**
-   * Translated sound for the listener. On two phones it is held for the chosen delay (Live: not at
+   * Translated sound for the listener. On two phones it is held for its model's delay (Live: not at
    * all) so Gemini's bursts play as fluent speech. On one phone it already waited for the speaker
    * to tap Done, so it plays straight away.
    */
-  private playTranslation(turnId: string, pcm: Int16Array, rate: number): void {
+  private playTranslation(turnId: string, provider: ProviderId | undefined, pcm: Int16Array, rate: number): void {
     if (this.solo) {
       this.player.enqueue(pcm, rate);
       return;
     }
-    let feed = this.smooth.get(turnId);
-    if (!feed) {
-      feed = new SmoothFeed(this.player, this.state.delay);
-      this.smooth.set(turnId, feed);
+    let held = this.smooth.get(turnId);
+    if (!held) {
+      const model = delayModel(provider ?? this.state.provider);
+      held = { feed: new SmoothFeed(this.player, this.state.delays[model]), model };
+      this.smooth.set(turnId, held);
     }
-    feed.push(pcm, rate);
+    held.feed.push(pcm, rate);
   }
 
   /** The turn is over: play whatever is still gathered. */
   private endSmooth(turnId: string): void {
-    this.smooth.get(turnId)?.flush();
+    this.smooth.get(turnId)?.feed.flush();
     this.smooth.delete(turnId);
   }
 
   private dropSmooth(): void {
-    for (const f of this.smooth.values()) f.drop();
+    for (const { feed } of this.smooth.values()) feed.drop();
     this.smooth.clear();
   }
 
@@ -1040,7 +1065,18 @@ function isDelay(ms: unknown): ms is Delay {
 }
 
 function isProvider(id: unknown): id is ProviderId {
-  return id === 'gemini' || id === 'echo';
+  return id === 'gemini' || id === 'palabra' || id === 'echo';
+}
+
+/** A delays object from storage or the other phone, if it is a valid one. */
+function readDelays(x: unknown): Delays | null {
+  const d = x as Partial<Delays> | null;
+  return d && isDelay(d.gemini) && isDelay(d.palabra) ? { gemini: d.gemini, palabra: d.palabra } : null;
+}
+
+/** "Gemini", "Palabra", or the connection test in the reader's language. */
+export function modelName(provider: ProviderId, ui: Ui): string {
+  return PROVIDERS.find((p) => p.id === provider)?.name ?? t(ui, 'Connection test (no AI)');
 }
 
 /** "Live", "2 s", "4 s" in the reader's language. */

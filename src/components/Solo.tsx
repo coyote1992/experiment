@@ -24,7 +24,7 @@ export function Solo({ conv }: { conv: Conversation }) {
   const listener = langs[side === 'me' ? 'other' : 'me'];
   // The line above the Talk button speaks to whoever's turn it is, in their language.
   const speakerUi = uiFor(speaker.id);
-  const support = pairSupport(s.provider, listener, speakerUi);
+  const support = pairSupport(s.provider, speaker, listener, speakerUi);
   const busy = s.mic !== 'idle';
   const turns = s.turns.filter((x) => x.side);
   const intros = [...new Set([uiFor(langs.me.id), uiFor(langs.other.id)])];

@@ -112,11 +112,6 @@ const S: Record<string, [string, string, string]> = {
   'Plays the translation the moment it arrives': ['Çeviriyi geldiği anda çalar', 'A fordítást azonnal lejátssza, ahogy megérkezik', 'Riproduce la traduzione appena arriva'],
   'Waits up to 2 s so the translation flows': ['Çeviri akıcı olsun diye en fazla 2 sn bekler', 'Legfeljebb 2 mp-et vár, hogy folyamatos legyen a fordítás', 'Aspetta fino a 2 s perché la traduzione scorra'],
   'Waits up to 4 s: smoothest': ['En fazla 4 sn bekler: en akıcısı', 'Legfeljebb 4 mp-et vár: a legfolyamatosabb', 'Aspetta fino a 4 s: la più fluida'],
-  'Live plays the translation the moment it arrives: fastest, but Gemini speaks in bursts. 2 s and 4 s wait until that much is ready (or that long has passed), so it flows in whole phrases. Gemini itself needs about 1.5 s on top. Both phones use the same setting.': [
-    'Canlı, çeviriyi geldiği anda çalar: en hızlısı, ama Gemini parça parça konuşur. 2 sn ve 4 sn, o kadar çeviri hazır olana (ya da o kadar süre geçene) kadar bekler; böylece cümleler akıcı gelir. Gemini’nin kendisi buna ek olarak yaklaşık 1,5 sn ister. İki telefon da aynı ayarı kullanır.',
-    'Az Élő azonnal lejátssza a fordítást, ahogy megérkezik: ez a leggyorsabb, de a Gemini szakaszosan beszél. A 2 mp és a 4 mp megvárja, amíg ennyi fordítás összegyűlik (vagy ennyi idő eltelik), így egész mondatrészek szólnak folyamatosan. Ehhez jön még a Gemini saját, kb. 1,5 mp-es késése. Mindkét telefon ugyanazt a beállítást használja.',
-    'Diretta riproduce la traduzione appena arriva: è la più rapida, ma Gemini parla a scatti. 2 s e 4 s aspettano finché ce n’è abbastanza (o finché è passato quel tempo), così scorre a frasi intere. Gemini di suo aggiunge circa 1,5 s. Entrambi i telefoni usano la stessa impostazione.',
-  ],
   'On one phone the translation plays as soon as the speaker taps Done.': [
     'Tek telefonda çeviri, konuşan Bitti’ye dokunur dokunmaz çalar.',
     'Egy telefonon a fordítás akkor szól, amikor a beszélő a Kész gombra koppint.',
@@ -124,22 +119,44 @@ const S: Record<string, [string, string, string]> = {
   ],
   'Your partner set the translation delay: {value}': ['Karşı taraf çeviri gecikmesini ayarladı: {value}', 'A partnered beállította a fordítás késleltetését: {value}', 'L’altra persona ha impostato il ritardo della traduzione: {value}'],
   'Your partner turned on test mode': ['Karşı taraf test modunu açtı', 'A partnered bekapcsolta a tesztmódot', 'L’altra persona ha attivato la modalità test'],
-  'Your partner turned off test mode': ['Karşı taraf test modunu kapattı', 'A partnered kikapcsolta a tesztmódot', 'L’altra persona ha disattivato la modalità test'],
-  "Gemini isn't set up yet — its API key is missing on the server (see Settings).": [
-    'Gemini henüz kurulmadı — sunucuda API anahtarı eksik (Ayarlar’a bak).',
-    'A Gemini még nincs beállítva — hiányzik az API-kulcs a szerveren (lásd Beállítások).',
-    'Gemini non è ancora configurato — manca la chiave API sul server (vedi Impostazioni).',
-  ],
   'This language pair is not supported': ['Bu dil çifti desteklenmiyor', 'Ez a nyelvpár nem támogatott', 'Questa coppia di lingue non è supportata'],
-  'How each person sounds in the other language, on both phones. "Like the speaker": Gemini copies the real voice.': [
-    'Her kişinin diğer dilde nasıl duyulacağı; iki telefonda da geçerlidir. "Konuşan gibi": Gemini gerçek sesi taklit eder.',
-    'Hogyan szól az egyes emberek hangja a másik nyelven, mindkét telefonon. „Mint a beszélő”: a Gemini utánozza a valódi hangot.',
-    'Come suona ciascuno nell’altra lingua, su entrambi i telefoni. «Come chi parla»: Gemini imita la voce reale.',
+
+  'Translation model': ['Çeviri modeli', 'Fordítómodell', 'Modello di traduzione'],
+  '{model} — API key not set yet': ['{model} — API anahtarı henüz eklenmedi', '{model} — még nincs API-kulcs', '{model} — chiave API non ancora impostata'],
+  'Model switched to {name}': ['Model değişti: {name}', 'Modell átváltva: {name}', 'Modello cambiato: {name}'],
+  'Palabra · Standard': ['Palabra · Standart', 'Palabra · Standard', 'Palabra · Standard'],
+  "Palabra's newest model (Delta2) doesn't support {lang}, so its standard model is used.": [
+    'Palabra’nın en yeni modeli (Delta2) {lang} desteklemiyor, bu yüzden standart model kullanılıyor.',
+    'A Palabra legújabb modellje (Delta2) nem támogatja ezt a nyelvet ({lang}), ezért a standard modell fut.',
+    'Il modello più recente di Palabra (Delta2) non supporta la lingua {lang}, quindi si usa quello standard.',
   ],
-  'To add the key: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY), then redeploy.': [
-    'Anahtarı eklemek için: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY), sonra yeniden yayınlayın (Redeploy).',
-    'A kulcs hozzáadása: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY), majd Redeploy.',
-    'Per aggiungere la chiave: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY), poi Redeploy.',
+  'Palabra cannot recognise {lang}.': ['Palabra {lang} dilini tanıyamıyor.', 'A Palabra nem ismeri fel ezt a nyelvet: {lang}.', 'Palabra non riconosce questa lingua: {lang}.'],
+  'Palabra cannot speak {lang}.': ['Palabra {lang} dilinde konuşamıyor.', 'A Palabra nem tud {lang} nyelven beszélni.', 'Palabra non sa parlare in {lang}.'],
+  "{provider} isn't set up yet — its API key is missing on the server (see Settings).": [
+    '{provider} henüz kurulmadı — sunucuda API anahtarı eksik (Ayarlar’a bak).',
+    '{provider}: még nincs beállítva — hiányzik az API-kulcs a szerveren (lásd Beállítások).',
+    '{provider} non è ancora configurato — manca la chiave API sul server (vedi Impostazioni).',
+  ],
+  'Translation delay · {model}': ['Çeviri gecikmesi · {model}', 'Fordítás késleltetése · {model}', 'Ritardo della traduzione · {model}'],
+  'Live plays the translation the moment it arrives: fastest, but Gemini speaks in bursts. 2 s and 4 s wait until that much is ready (or that long has passed), so it flows in whole phrases. The model itself needs about 1.5 s on top. Each model keeps its own delay (Gemini starts at 2 s, Palabra at Live); both phones use the same.': [
+    'Canlı, çeviriyi geldiği anda çalar: en hızlısı, ama Gemini parça parça konuşur. 2 sn ve 4 sn, o kadar çeviri hazır olana (ya da o kadar süre geçene) kadar bekler; böylece cümleler akıcı gelir. Modelin kendisi buna ek olarak yaklaşık 1,5 sn ister. Her model kendi gecikmesini hatırlar (Gemini 2 sn, Palabra Canlı ile başlar); iki telefon da aynısını kullanır.',
+    'Az Élő azonnal lejátssza a fordítást, ahogy megérkezik: ez a leggyorsabb, de a Gemini szakaszosan beszél. A 2 mp és a 4 mp megvárja, amíg ennyi fordítás összegyűlik (vagy ennyi idő eltelik), így egész mondatrészek szólnak folyamatosan. Ehhez jön még a modell saját, kb. 1,5 mp-es késése. Mindkét modell megjegyzi a saját késleltetését (a Gemini 2 mp-cel, a Palabra Élővel indul); mindkét telefon ugyanazt használja.',
+    'Diretta riproduce la traduzione appena arriva: è la più rapida, ma Gemini parla a scatti. 2 s e 4 s aspettano finché ce n’è abbastanza (o finché è passato quel tempo), così scorre a frasi intere. Il modello di suo aggiunge circa 1,5 s. Ogni modello ricorda il proprio ritardo (Gemini parte da 2 s, Palabra da Diretta); entrambi i telefoni usano lo stesso.',
+  ],
+  'Both use their newest model. Palabra: Delta2 when both languages are among EN, DE, ES, FR, IT, NL, PT, RU (so English ↔ Italian), its standard model otherwise (Turkish, Hungarian).': [
+    'İkisi de en yeni modelini kullanır. Palabra: iki dil de EN, DE, ES, FR, IT, NL, PT, RU arasındaysa Delta2 (yani İngilizce ↔ İtalyanca), değilse standart modeli (Türkçe, Macarca).',
+    'Mindkettő a legújabb modelljét használja. Palabra: Delta2, ha mindkét nyelv ezek közt van: EN, DE, ES, FR, IT, NL, PT, RU (tehát angol ↔ olasz), különben a standard modell (török, magyar).',
+    'Entrambi usano il modello più recente. Palabra: Delta2 quando entrambe le lingue sono tra EN, DE, ES, FR, IT, NL, PT, RU (quindi inglese ↔ italiano), altrimenti il modello standard (turco, ungherese).',
+  ],
+  'How each person sounds in the other language, with both models and on both phones. "Like the speaker": Gemini copies the real voice, Palabra picks a matching higher or lower voice.': [
+    'Her kişinin diğer dilde nasıl duyulacağı; iki modelde ve iki telefonda da geçerlidir. "Konuşan gibi": Gemini gerçek sesi taklit eder, Palabra uygun ince veya kalın bir ses seçer.',
+    'Hogyan szól az egyes emberek hangja a másik nyelven, mindkét modellnél és mindkét telefonon. „Mint a beszélő”: a Gemini utánozza a valódi hangot, a Palabra hozzá illő magasabb vagy mélyebb hangot választ.',
+    'Come suona ciascuno nell’altra lingua, con entrambi i modelli e su entrambi i telefoni. «Come chi parla»: Gemini imita la voce reale, Palabra sceglie una voce più acuta o più grave adatta.',
+  ],
+  'To add a key: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, PALABRA_API_KEY), then redeploy.': [
+    'Anahtar eklemek için: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, PALABRA_API_KEY), sonra yeniden yayınlayın (Redeploy).',
+    'Kulcs hozzáadása: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, PALABRA_API_KEY), majd Redeploy.',
+    'Per aggiungere una chiave: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, PALABRA_API_KEY), poi Redeploy.',
   ],
 
   // Toasts and errors

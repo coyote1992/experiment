@@ -488,6 +488,10 @@ p {
   gap: 10px;
   padding: calc(14px + var(--safe-top)) 16px 6px;
 }
+/* Two phones: the pill sits level with the model switch, the delay switch below. */
+.app.two .top {
+  align-items: flex-start;
+}
 .pill-wrap {
   flex: 1;
   min-width: 0;
@@ -574,29 +578,21 @@ p {
 .top-controls {
   flex: none;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
 }
+.model-seg button,
 .delay-seg button {
   padding: 0 11px;
+}
+.delay-seg button {
   font-variant-numeric: tabular-nums;
 }
+.model-seg button.on,
 .delay-seg button.on {
   background: var(--raised);
   color: var(--text);
-}
-.test-chip {
-  min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 10px 0 12px;
-  border-radius: 18px;
-  border: 1px solid rgba(255, 184, 107, 0.45);
-  background: rgba(255, 184, 107, 0.12);
-  color: var(--me-soft);
-  font-size: 13px;
-  font-weight: 600;
 }
 .pair-btn {
   min-height: 44px;

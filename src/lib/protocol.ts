@@ -1,14 +1,14 @@
-import type { Delay, ProviderId, VoiceChoice } from './languages';
+import type { Delays, ProviderId, VoiceChoice } from './languages';
 
 export type Voices = Record<string, VoiceChoice>;
 
 /** Messages exchanged directly between the two phones (WebRTC data channel). */
 export type PeerMessage =
-  | { t: 'hello'; v: 1; deviceId: string; lang: string; provider: ProviderId; providerTs: number; delay?: Delay; delayTs?: number; speakerVoices?: Voices; speakerVoicesTs?: number }
+  | { t: 'hello'; v: 1; deviceId: string; lang: string; provider: ProviderId; providerTs: number; delays?: Delays; delayTs?: number; speakerVoices?: Voices; speakerVoicesTs?: number }
   | { t: 'speakerVoices'; voices: Voices; ts: number }
   | { t: 'profile'; lang: string }
   | { t: 'provider'; id: ProviderId; ts: number }
-  | { t: 'delay'; ms: Delay; ts: number }
+  | { t: 'delay'; delays: Delays; ts: number }
   | {
       t: 'turn';
       id: string;

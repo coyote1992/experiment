@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { delayLabel, type Conversation } from '../lib/conversation';
+import { delayLabel, modelName, type Conversation } from '../lib/conversation';
 import { useStore } from '../lib/store';
-import { DELAYS, getLanguage, type VoiceChoice } from '../lib/languages';
+import { delayModel, DELAYS, getLanguage, PROVIDERS, type VoiceChoice } from '../lib/languages';
 import { Icon, LangPicker, QR, Segmented, Sheet, Toggle } from './ui';
 import { langName, langTitle, linkLabels, t, type Ui } from '../lib/i18n';
 
@@ -171,30 +171,51 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
             />
           </div>
         ))}
-        <small className="field-note">{T('How each person sounds in the other language, on both phones. "Like the speaker": Gemini copies the real voice.')}</small>
+        <small className="field-note">{T('How each person sounds in the other language, with both models and on both phones. "Like the speaker": Gemini copies the real voice, Palabra picks a matching higher or lower voice.')}</small>
       </section>
 
       <section className="group">
         <h3>{T('Translation')}</h3>
+        <div className="field">
+          <label>{T('Translation model')}</label>
+          <Segmented
+            size="sm"
+            ariaLabel={T('Translation model')}
+            value={s.provider}
+            options={[
+              ...PROVIDERS.map((p) => ({ value: p.id, label: p.name, dot: !conv.isUsable(p.id), disabled: !conv.isUsable(p.id) })),
+              ...(s.provider === 'echo' ? [{ value: 'echo' as const, label: T('Test') }] : []),
+            ]}
+            onChange={(v) => conv.setProvider(v)}
+          />
+          <small>{T('Both use their newest model. Palabra: Delta2 when both languages are among EN, DE, ES, FR, IT, NL, PT, RU (so English ↔ Italian), its standard model otherwise (Turkish, Hungarian).')}</small>
+        </div>
         {solo ? (
           <small className="field-note">{T('On one phone the translation plays as soon as the speaker taps Done.')}</small>
         ) : (
           <div className="field">
-            <label>{T('Translation delay')}</label>
-            <Segmented size="sm" ariaLabel={T('Translation delay')} value={s.delay} options={DELAYS.map((ms) => ({ value: ms, label: delayLabel(ms, ui) }))} onChange={(ms) => conv.setDelay(ms)} />
+            <label>{T('Translation delay · {model}', { model: modelName(s.provider === 'echo' ? 'gemini' : s.provider, ui) })}</label>
+            <Segmented size="sm" ariaLabel={T('Translation delay')} value={s.delays[delayModel(s.provider)]} options={DELAYS.map((ms) => ({ value: ms, label: delayLabel(ms, ui) }))} onChange={(ms) => conv.setDelay(ms)} />
             <small>
-              {T('Live plays the translation the moment it arrives: fastest, but Gemini speaks in bursts. 2 s and 4 s wait until that much is ready (or that long has passed), so it flows in whole phrases. Gemini itself needs about 1.5 s on top. Both phones use the same setting.')}
+              {T('Live plays the translation the moment it arrives: fastest, but Gemini speaks in bursts. 2 s and 4 s wait until that much is ready (or that long has passed), so it flows in whole phrases. The model itself needs about 1.5 s on top. Each model keeps its own delay (Gemini starts at 2 s, Palabra at Live); both phones use the same.')}
             </small>
           </div>
         )}
         <div className="providers">
-          <div className="provider-row">
-            <span className={`pill ${!cfg || cfg.providers.gemini ? 'ok' : 'missing'}`}>{T(!cfg || cfg.providers.gemini ? 'ready' : 'no key')}</span>
-            <span>
-              <b>Gemini</b> · {cfg?.models.gemini ?? 'gemini-4-live-translate'}
-            </span>
-          </div>
-          {cfg && !cfg.providers.gemini ? <small>{T('To add the key: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY), then redeploy.')}</small> : null}
+          {PROVIDERS.map((p) => {
+            const ok = !cfg || cfg.providers[p.id];
+            return (
+              <div key={p.id} className="provider-row">
+                <span className={`pill ${ok ? 'ok' : 'missing'}`}>{T(ok ? 'ready' : 'no key')}</span>
+                <span>
+                  <b>{p.name}</b> · {p.id === 'gemini' ? (cfg?.models.gemini ?? 'gemini-4-live-translate') : 'Delta2 / standard'}
+                </span>
+              </div>
+            );
+          })}
+          {cfg && !(cfg.providers.gemini && cfg.providers.palabra) ? (
+            <small>{T('To add a key: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, PALABRA_API_KEY), then redeploy.')}</small>
+          ) : null}
         </div>
       </section>
 

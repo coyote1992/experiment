@@ -1,4 +1,4 @@
-// A local stand-in for the Gemini APIs, implementing the message shapes from their docs.
+// Local stand-ins for the Gemini and Palabra APIs, implementing the message shapes from their docs.
 // Used only by tests/e2e.mjs to exercise the app's adapters without real API keys.
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -114,6 +114,55 @@ export function startGemini(port) {
         }
       } else if (msg.realtimeInput?.audioStreamEnd) {
         note(`gemini audioStreamEnd after ${audioChunks} chunks`);
+      }
+    });
+  });
+  return new Promise((r) => server.listen(port, () => r(server)));
+}
+
+// ─────────────── Palabra (session API + streaming WS) ───────────────
+export function startPalabra(port) {
+  const server = http.createServer(async (req, res) => {
+    if (req.method === 'POST' && req.url === '/session-storage/v2/sessions') {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      note(`palabra session auth=${req.headers.authorization} intent=${body.intent} type=${body.connection_type}`);
+      res.writeHead(201, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, data: { id: 'ses_mock', token: 'tok_mock', intent: 's2s', connection_type: 'ws' } }));
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const wss = new WebSocketServer({ server });
+  wss.on('connection', (ws, req) => {
+    const u = new URL(req.url, 'http://x');
+    note(`palabra ws path=${u.pathname.replace(/streaming-api\/[^/]+/, 'streaming-api/<hash>')} token=${u.searchParams.get('token')}`);
+    let chunks = 0;
+    let seg = 0;
+    ws.on('message', (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.message_type === 'set_task') {
+        const t = msg.data.pipeline.translations[0];
+        note(`palabra set_task src=${msg.data.pipeline.transcription.source_language} tgt=${t.target_language} model=${t.translation_model ?? 'standard'} in=${msg.data.input_stream.source.format}@${msg.data.input_stream.source.sample_rate} voice=${t.speech_generation?.voice_timbre_detection?.enabled ? 'timbre' : t.speech_generation?.voice_id}`);
+        // data delivered as a JSON string, like some real server messages
+        ws.send(JSON.stringify({ message_type: 'task_status', data: JSON.stringify({ command: 'set_task', event: 'started', task_status: 'running' }) }));
+      } else if (msg.message_type === 'input_audio_data') {
+        chunks++;
+        const bytes = Buffer.from(msg.data.data, 'base64').length;
+        if (chunks === 1) note(`palabra first chunk ${bytes} bytes`);
+        if (chunks % 3 === 0) {
+          seg++;
+          const id = `tr_${seg}`;
+          ws.send(JSON.stringify({ message_type: 'partial_transcription', data: { transcription: { transcription_id: id, language: 'hu', text: 'Szia' } } }));
+          ws.send(JSON.stringify({ message_type: 'validated_transcription', data: { transcription: { transcription_id: id, language: 'hu', text: 'Szia, hogy vagy?' } } }));
+          ws.send(JSON.stringify({ message_type: 'translated_transcription', data: { transcription: { transcription_id: id, language: 'en', text: 'Hi, how are you?' } } }));
+          ws.send(JSON.stringify({ message_type: 'output_audio_data', data: { transcription_id: id, language: 'en', last_chunk: true, data: sine(7200, 24000, 300).toString('base64') } }));
+        }
+      } else if (msg.message_type === 'end_task') {
+        note(`palabra end_task after ${chunks} chunks force=${msg.data?.force}`);
+        setTimeout(() => {
+          ws.send(JSON.stringify({ message_type: 'end_of_stream', data: {} }));
+          ws.close(1000, 'bye');
+        }, 300);
       }
     });
   });

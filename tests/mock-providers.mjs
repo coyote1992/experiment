@@ -121,9 +121,10 @@ export function startGemini(port) {
 }
 
 // ─────────────── ElevenLabs Realtime (client secrets + OpenAI-Realtime-style WS) ───────────────
-// Tap sessions (create_response off) answer only to commit + response.create. Auto sessions run a
-// simple voice-activity detector on the 24 kHz audio and answer by themselves after a pause, as
-// long as the turn detection asks (semantic eagerness or the silence length).
+// Like the real service it accepts only semantic_vad or no turn detection (manual). Manual (tap)
+// sessions answer only to commit + response.create. Semantic (Auto) sessions run a simple
+// voice-activity detector on the 24 kHz audio and answer by themselves after a pause whose length
+// follows the eagerness.
 const NAMES = { English: 'en', Turkish: 'tr', Hungarian: 'hu', Italian: 'it' };
 const SAYS = { en: 'Hello, where is the station?', tr: 'Merhaba, istasyon nerede?', hu: 'Szia, hol van az állomás?', it: 'Ciao, dov’è la stazione?' };
 
@@ -139,6 +140,10 @@ export function startEleven(port) {
       }
       const s = body.session;
       const td = s.audio.input.turn_detection;
+      if (td && td.type !== 'semantic_vad') {
+        res.writeHead(422, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ detail: [{ msg: `Value error, ${td.type} is not supported; use semantic_vad or null (manual)` }] }));
+      }
       const ins = s.instructions;
       let langs;
       let mode;
@@ -148,8 +153,8 @@ export function startEleven(port) {
       else if (auto) (mode = 'auto'), (langs = [NAMES[auto[1]], NAMES[auto[2]]]);
       const secret = `ek_mock_${++n}`;
       sessions.set(secret, { mode, langs, td, voice: s.audio.output.voice ?? 'default' });
-      const turn = td.type === 'server_vad' ? `server_vad/${td.silence_duration_ms}ms/thr=${td.threshold}` : `semantic_vad/${td.eagerness}`;
-      note(`eleven secret mode=${mode} model=${s.model} langs=${langs?.join('>')} voice=${s.audio.output.voice ?? 'default'} hint=${s.audio.input.transcription?.language} turn=${turn}/create=${td.create_response} in=${s.audio.input.format.type}@${s.audio.input.format.rate} expires=${body.expires_after?.seconds}`);
+      const turn = td ? `semantic_vad/${td.eagerness}/create=${td.create_response}` : 'manual';
+      note(`eleven secret mode=${mode} model=${s.model} langs=${langs?.join('>')} voice=${s.audio.output.voice ?? 'default'} hint=${s.audio.input.transcription?.language} turn=${turn} in=${s.audio.input.format.type}@${s.audio.input.format.rate} expires=${body.expires_after?.seconds}`);
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ value: secret, expires_at: Math.floor(Date.now() / 1000) + 600, session: s }));
     }
@@ -174,7 +179,7 @@ export function startEleven(port) {
     let quietMs = 0;
     let replying = false;
     const td = sess.td;
-    const waitMs = td.type === 'server_vad' ? td.silence_duration_ms : { high: 300, medium: 600, low: 1200 }[td.eagerness] ?? 600;
+    const waitMs = { high: 300, medium: 600, low: 1200 }[td?.eagerness] ?? 600;
     const reply = (src, tgt, itemId) => {
       replying = true;
       const rid = `resp_${++item}`;
@@ -223,7 +228,7 @@ export function startEleven(port) {
             const id = commit(a);
             pending = 0;
             note(`eleven auto turn ${turns} heard=${a} after ${Math.round(quietMs)} ms quiet`);
-            if (td.create_response !== false) reply(a, b, id);
+            if (td?.create_response !== false) reply(a, b, id);
           }
         }
       } else if (msg.type === 'input_audio_buffer.commit') {

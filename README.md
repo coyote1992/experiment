@@ -11,15 +11,13 @@ The screen is dark, like live subtitles: the newest sentence is large at the bot
 | Switch | Model | How it works |
 | --- | --- | --- |
 | Gemini | Gemini 4 Live Translate (`gemini-4-live-translate`) | Translates while you speak, in bursts; the listener hears it after the delay chosen below. |
-| Eleven | ElevenLabs Realtime Max (`eleven_realtime_v1_max`) | You tap Talk and Done. Your words go to the model as you speak; when you tap Done it translates the whole turn at once and says it. Under each sentence: "speaks 0.7 s after the end", the time from Done to the first translated sound. |
+| Eleven | ElevenLabs Realtime Max (`eleven_realtime_v1_max`) | You tap Talk and Done. Your words go to the model as you speak, with its turn detection off, so only Done ends the turn; then it translates the whole turn at once and says it. Under each sentence: "speaks 0.7 s after the end", the time from Done to the first translated sound. |
 | Eleven Auto | the same model, hands-free (**one phone only**) | Tap Start once, then just talk and take turns. The model hears both of you, decides when someone has finished, works out which language they spoke, and says the translation in the other one. Tap Stop to end. |
 
 All of them handle English, Turkish, Hungarian and Italian in every direction. The label under each sentence shows which one translated it. A model whose API key is missing is hidden from the switch at the top and greyed out in Settings.
 
-**Eleven Auto settings** (the switch under the model on one phone, and Settings → Eleven Auto). They map straight onto the model's turn detection, and a change reconnects at once:
-- **When a turn ends**: **By meaning** (the model judges from what was said whether you have finished; default) or **By a pause** (a pause of a set length ends the turn, whatever was said).
-- **Patience** (by meaning): **Eager · Normal · Patient**. Eager translates as soon as you seem done; Patient lets you pause and think. This is the switch at the top.
-- **Pause that ends a turn** (by a pause): **0.3 · 0.5 · 0.8 · 1.2 s**, shown at the top instead, plus **Microphone sensitivity** (Low for noisy places, High for quiet voices).
+**Eleven Auto settings** (the switch under the model on one phone, and Settings → Eleven Auto). A change reconnects at once:
+- **Patience**: **Eager · Normal · Patient** (default Normal). The model judges from what was said whether the person has finished; Eager translates at the first chance, Patient lets you pause and think. This is Eleven Realtime's only turn setting (its semantic turn detection); it has no fixed-pause option.
 - **Voice**: Female or Male. One voice speaks both directions in this mode.
 - **Speech recognition tuned to**: either language. The model is told both languages, but its speech recognition takes one hint.
 - While a translation plays (and a moment after), the model hears silence, so it never translates its own voice from the loudspeaker. It stops by itself after 3 minutes without speech, so it never runs up a bill unnoticed.

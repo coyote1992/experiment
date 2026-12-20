@@ -245,7 +245,7 @@ export class ElevenAuto {
         ],
         voice: s.voice,
         hint: elevenCode(s.hint === 'other' ? b : a),
-        turn: { detect: s.detect, eagerness: s.eagerness, silenceMs: s.silenceMs, sensitivity: s.sensitivity },
+        turn: { eagerness: s.eagerness },
       },
       (e) => this.onEvent(e),
     );

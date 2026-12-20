@@ -33,7 +33,7 @@ interface Body {
   langs?: Lang[];
   voice?: 'female' | 'male' | 'speaker';
   hint?: string;
-  turn?: { detect?: 'semantic' | 'silence'; eagerness?: string; silenceMs?: number; sensitivity?: string };
+  turn?: { eagerness?: string };
 }
 
 const isLang = (l: unknown): l is Lang =>
@@ -80,14 +80,12 @@ export async function POST(request: Request): Promise<Response> {
   };
   const voice = voices[body.voice ?? ''];
 
-  let turnDetection: Record<string, unknown>;
+  // Eleven Realtime offers two kinds of turn handling: semantic_vad (the model judges from what was
+  // said whether the person has finished, with an eagerness) or none (manual). It refuses server_vad.
+  let turnDetection: Record<string, unknown> | null;
   if (mode === 'tap') {
-    // The app decides when the turn is over (Done): never answer on its own, never cut itself off.
-    turnDetection = { type: 'semantic_vad', eagerness: 'low', create_response: false, interrupt_response: false };
-  } else if (body.turn?.detect === 'silence') {
-    const silence = Math.min(2000, Math.max(200, Math.round(Number(body.turn.silenceMs) || 800)));
-    const threshold = { low: 0.7, normal: 0.5, high: 0.3 }[body.turn.sensitivity ?? 'normal'] ?? 0.5;
-    turnDetection = { type: 'server_vad', threshold, prefix_padding_ms: 300, silence_duration_ms: silence, create_response: true, interrupt_response: false };
+    // Manual: the turn ends only when the speaker taps Done (the app commits and asks for the reply).
+    turnDetection = null;
   } else {
     const eagerness = ['low', 'medium', 'high'].includes(body.turn?.eagerness ?? '') ? body.turn!.eagerness : 'medium';
     turnDetection = { type: 'semantic_vad', eagerness, create_response: true, interrupt_response: false };

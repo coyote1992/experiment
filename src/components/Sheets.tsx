@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { delayLabel, type Conversation } from '../lib/conversation';
 import { useStore } from '../lib/store';
-import { DELAYS, EAGERNESS, EAGERNESS_HINTS, EAGERNESS_LABELS, getLanguage, PROVIDERS, SENSITIVITIES, SILENCES, type KeyId, type VoiceChoice } from '../lib/languages';
+import { DELAYS, EAGERNESS, EAGERNESS_HINTS, EAGERNESS_LABELS, getLanguage, PROVIDERS, type KeyId, type VoiceChoice } from '../lib/languages';
 import { Icon, LangPicker, QR, Segmented, Sheet, Toggle } from './ui';
 import { langName, langTitle, linkLabels, t, type Ui } from '../lib/i18n';
 
@@ -272,44 +272,12 @@ function AutoSettingsGroup({ conv, ui }: { conv: Conversation; ui: Ui }) {
     <section className="group auto-group">
       <h3>{T('Eleven Auto')}</h3>
       <div className="field">
-        <label>{T('When a turn ends')}</label>
-        <Segmented
-          size="sm"
-          ariaLabel={T('When a turn ends')}
-          value={a.detect}
-          options={[
-            { value: 'semantic', label: T('By meaning') },
-            { value: 'silence', label: T('By a pause') },
-          ]}
-          onChange={(detect) => conv.setAuto({ detect })}
-        />
-        <small>{T(a.detect === 'semantic' ? 'The model judges from what was said whether the person has finished.' : 'A pause of a set length ends the turn, whatever was said.')}</small>
+        <label>{T('Patience')}</label>
+        <Segmented size="sm" ariaLabel={T('Patience')} value={a.eagerness} options={EAGERNESS.map((e) => ({ value: e, label: T(EAGERNESS_LABELS[e]) }))} onChange={(eagerness) => conv.setAuto({ eagerness })} />
+        <small>
+          {T('The model judges from what was said whether the person has finished.')} {T(EAGERNESS_HINTS[a.eagerness])}.
+        </small>
       </div>
-      {a.detect === 'semantic' ? (
-        <div className="field">
-          <label>{T('Patience')}</label>
-          <Segmented size="sm" ariaLabel={T('Patience')} value={a.eagerness} options={EAGERNESS.map((e) => ({ value: e, label: T(EAGERNESS_LABELS[e]) }))} onChange={(eagerness) => conv.setAuto({ eagerness })} />
-          <small>{T(EAGERNESS_HINTS[a.eagerness])}</small>
-        </div>
-      ) : (
-        <>
-          <div className="field">
-            <label>{T('Pause that ends a turn')}</label>
-            <Segmented size="sm" ariaLabel={T('Pause that ends a turn')} value={a.silenceMs} options={SILENCES.map((ms) => ({ value: ms, label: T('{n} s', { n: String(ms / 1000) }) }))} onChange={(silenceMs) => conv.setAuto({ silenceMs })} />
-          </div>
-          <div className="field">
-            <label>{T('Microphone sensitivity')}</label>
-            <Segmented
-              size="sm"
-              ariaLabel={T('Microphone sensitivity')}
-              value={a.sensitivity}
-              options={SENSITIVITIES.map((x) => ({ value: x, label: T(x === 'low' ? 'Low' : x === 'high' ? 'High' : 'Normal') }))}
-              onChange={(sensitivity) => conv.setAuto({ sensitivity })}
-            />
-            <small>{T('Low: only clear speech close to the phone counts (for noisy places). High: quiet voices count too.')}</small>
-          </div>
-        </>
-      )}
       <div className="field">
         <label>{T('Voice')}</label>
         <Segmented

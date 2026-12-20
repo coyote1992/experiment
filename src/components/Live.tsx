@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { delayLabel, practiceName, type Conversation, type Scenario, type SoloSide, type Turn } from '../lib/conversation';
 import { useStore } from '../lib/store';
-import { DELAYS, EAGERNESS, EAGERNESS_HINTS, EAGERNESS_LABELS, getLanguage, pairSupport, PROVIDERS, SILENCES, usesDelay, type Delay, type ProviderId } from '../lib/languages';
+import { DELAYS, EAGERNESS, EAGERNESS_HINTS, EAGERNESS_LABELS, getLanguage, pairSupport, PROVIDERS, usesDelay, type Delay, type ProviderId } from '../lib/languages';
 import { formatSeconds } from '../lib/util';
 import { langName, langTitle, linkLabels, t, uiFor, type Ui } from '../lib/i18n';
 import { Bars, Icon, QR, Segmented } from './ui';
@@ -203,26 +203,16 @@ export function TopControls({ conv, ui, solo }: { conv: Conversation; ui: Ui; so
       />
     );
   } else if (solo && s.provider === 'eleven-auto') {
-    second =
-      auto.detect === 'silence' ? (
-        <Segmented
-          size="sm"
-          className="turn-seg"
-          ariaLabel={T('Pause that ends a turn')}
-          value={auto.silenceMs}
-          options={SILENCES.map((ms) => ({ value: ms, label: T('{n} s', { n: String(ms / 1000) }), title: T('A pause this long ends the turn') }))}
-          onChange={(ms) => conv.setAuto({ silenceMs: ms })}
-        />
-      ) : (
-        <Segmented
-          size="sm"
-          className="turn-seg"
-          ariaLabel={T('When a turn ends')}
-          value={auto.eagerness}
-          options={EAGERNESS.map((e) => ({ value: e, label: T(EAGERNESS_LABELS[e]), title: T(EAGERNESS_HINTS[e]) }))}
-          onChange={(e) => conv.setAuto({ eagerness: e })}
-        />
-      );
+    second = (
+      <Segmented
+        size="sm"
+        className="turn-seg"
+        ariaLabel={T('Patience')}
+        value={auto.eagerness}
+        options={EAGERNESS.map((e) => ({ value: e, label: T(EAGERNESS_LABELS[e]), title: T(EAGERNESS_HINTS[e]) }))}
+        onChange={(e) => conv.setAuto({ eagerness: e })}
+      />
+    );
   }
   return (
     <div className="top-controls">

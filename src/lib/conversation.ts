@@ -207,7 +207,8 @@ export class Conversation {
     const savedProvider = loadJSON<{ id: string; ts: number }>(PROVIDER_KEY, { id: 'gemini', ts: 0 });
     const savedDelays = loadJSON<{ delays: unknown; ts: number }>(DELAY_KEY, { delays: null, ts: 0 });
     const saved = loadJSON<Partial<Settings>>(SETTINGS_KEY, {});
-    const settings: Settings = { ...defaultSettings(), ...saved, auto: { ...DEFAULT_AUTO, ...saved.auto } };
+    const { eagerness, voice, hint } = { ...DEFAULT_AUTO, ...saved.auto };
+    const settings: Settings = { ...defaultSettings(), ...saved, auto: { eagerness, voice, hint } };
     // Earlier versions also offered Qwen and Palabra: anything unknown is Gemini now. Eleven Auto is one-phone only.
     let provider: ProviderId = isProvider(savedProvider.id) ? savedProvider.id : 'gemini';
     if (provider === 'eleven-auto' && settings.mode === 'two') provider = 'eleven';

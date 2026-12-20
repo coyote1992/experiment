@@ -129,8 +129,8 @@ export function usesDelay(provider: ProviderId): boolean {
 }
 
 /**
- * Eleven Auto (one phone): how the model decides that someone has finished speaking. These go to
- * Eleven Realtime as its turn-detection settings when the session starts.
+ * Eleven Auto (one phone): how patient the model is before it decides that someone has finished
+ * (Eleven Realtime's semantic turn detection; it offers no other kind). Sent when the session starts.
  */
 export type Eagerness = 'high' | 'medium' | 'low';
 export const EAGERNESS: Eagerness[] = ['high', 'medium', 'low'];
@@ -141,25 +141,15 @@ export const EAGERNESS_HINTS: Record<Eagerness, string> = {
   medium: 'Waits for a natural end of the sentence',
   low: 'Lets you pause and think before it translates',
 };
-export type SilenceMs = 300 | 500 | 800 | 1200;
-export const SILENCES: SilenceMs[] = [300, 500, 800, 1200];
-export type Sensitivity = 'low' | 'normal' | 'high';
-export const SENSITIVITIES: Sensitivity[] = ['low', 'normal', 'high'];
 export interface AutoSettings {
-  /** 'semantic': it judges from what is said whether the person has finished; 'silence': a fixed pause. */
-  detect: 'semantic' | 'silence';
-  /** Semantic: Eager answers at the first chance, Patient lets people pause and think. */
+  /** The model judges from what is said whether the person has finished: Eager answers at the first chance, Patient lets people pause and think. */
   eagerness: Eagerness;
-  /** Silence: how long a pause ends the turn. */
-  silenceMs: SilenceMs;
-  /** Silence: how loud a sound must be to count as speech (low = only clear, close speech). */
-  sensitivity: Sensitivity;
   /** One session speaks both directions, so it has one voice. */
   voice: 'female' | 'male';
   /** Which person's language the speech recognition is tuned to (Eleven takes one language hint). */
   hint: 'me' | 'other';
 }
-export const DEFAULT_AUTO: AutoSettings = { detect: 'semantic', eagerness: 'medium', silenceMs: 800, sensitivity: 'normal', voice: 'female', hint: 'me' };
+export const DEFAULT_AUTO: AutoSettings = { eagerness: 'medium', voice: 'female', hint: 'me' };
 
 /** Language code for Eleven's speech-recognition hint ("en", "es", "pt-br", …). */
 export function elevenCode(lang: Language): string {

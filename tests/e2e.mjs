@@ -269,8 +269,8 @@ try {
     check('Eleven: the listener plays it as soon as it arrives', el.playDelay !== null && el.playDelay < 500, `first sound played ${el.playDelay} ms after it arrived`);
     check('Eleven: the time from Done to the first translated sound is measured', typeof el.turnA.metrics?.afterStopMs === 'number' && el.turnA.metrics.afterStopMs < 2500, JSON.stringify(el.turnA.metrics));
     check(
-      'Eleven: a one-time key for Realtime Max, Hungarian → English, male voice (brian), the model never answers on its own (tap mode)',
-      /eleven secret mode=tap model=eleven_realtime_v1_max langs=hu>en voice=brian hint=hu turn=semantic_vad\/low\/create=false in=audio\/pcm@24000/.test(eLog),
+      'Eleven: a one-time key for Realtime Max, Hungarian → English, male voice (brian), manual turns (only Done ends the turn)',
+      /eleven secret mode=tap model=eleven_realtime_v1_max langs=hu>en voice=brian hint=hu turn=manual in=audio\/pcm@24000/.test(eLog),
       eLog.match(/eleven secret.*/)?.[0],
     );
     check('Eleven: the browser connects with the key as a WebSocket subprotocol', /eleven ws path=\/v1\/convai\/realtime protocol=realtime secret=ok/.test(eLog));
@@ -350,7 +350,7 @@ try {
   check('Settings ask for no name and no access code', (await A.locator('.sheet input:not([type=checkbox])').count()) === 0, settingsText.match(/Name|Access code/)?.[0] ?? '');
   check('Settings no longer offer hands-free or auto-stop', !/Hands-free|Stop automatically/i.test(settingsText));
   check('Settings: Gemini and Eleven Realtime Max, no Palabra; the delay is for Gemini', /Gemini/.test(settingsText) && /Eleven Realtime Max/.test(settingsText) && !/Palabra|Qwen/.test(settingsText) && /Translation delay · Gemini/.test(settingsText), settingsText.match(/Translation delay[^\n]*/)?.[0]);
-  check('Two phones: no Eleven Auto settings (it is one-phone only)', !/When a turn ends/.test(settingsText));
+  check('Two phones: no Eleven Auto settings (it is one-phone only)', !/Patience|Speech recognition tuned to/.test(settingsText));
   await A.keyboard.press('Escape');
 
   // ── Hungarian ↔ Italian: B switches language from the conversation screen (language button)
@@ -579,28 +579,25 @@ try {
       const waited = Number(log.slice(pStart2).join('\n').match(/eleven auto turn 1 heard=en after (\d+) ms/)?.[1] ?? 0);
       check('Eleven Auto: on Patient it waits longer (~1.2 s) before it decides the turn is over', waited >= 1200, `${waited} ms`);
 
-      // By a pause: the top switch shows the pause length instead
+      // Settings → Eleven Auto
       await S.locator('button[aria-label="Settings"]').click();
       await sleep(400);
       const autoText = await S.locator('.sheet').innerText();
-      check('One phone settings: Eleven Auto has its own group (when a turn ends, patience, voice, recognition)', /When a turn ends/.test(autoText) && /By meaning/.test(autoText) && /By a pause/.test(autoText) && /Patient/.test(autoText) && /Speech recognition tuned to/.test(autoText), autoText.match(/When a turn ends[\s\S]{0,200}/)?.[0]?.replace(/\n/g, ' | '));
-      await S.locator('.sheet').evaluate((el) => (el.scrollTop = el.scrollHeight));
-      await S.locator('.sheet button', { hasText: 'By a pause' }).scrollIntoViewIfNeeded();
+      check('One phone settings: Eleven Auto has its own group (patience, voice, recognition), no pause setting (Eleven has none)', /Patience/.test(autoText) && /Eager/.test(autoText) && /Patient/.test(autoText) && /Speech recognition tuned to/.test(autoText) && !/By a pause|Pause that ends/.test(autoText), autoText.match(/Patience[\s\S]{0,200}/)?.[0]?.replace(/\n/g, ' | '));
+      await S.locator('.sheet .auto-group').scrollIntoViewIfNeeded();
       await S.screenshot({ path: path.join(OUT, '19-eleven-auto-settings.png') });
       const pStart3 = log.length;
-      await S.locator('.sheet button', { hasText: 'By a pause' }).click();
-      await sleep(300);
-      await S.screenshot({ path: path.join(OUT, '19b-eleven-auto-settings-pause.png') });
+      await S.locator('.sheet .auto-group button', { hasText: 'Eager' }).click();
       await S.keyboard.press('Escape');
-      const pauses = await S.locator('.top .turn-seg button').allInnerTexts();
-      check('Eleven Auto, by a pause: the top switch shows the pause length (0.3 · 0.5 · 0.8 · 1.2 s)', pauses.join('|') === '0.3 s|0.5 s|0.8 s|1.2 s', pauses.join(' | '));
       const t4 = Date.now();
-      while (Date.now() - t4 < 8000 && !/eleven secret mode=auto .*server_vad/.test(log.slice(pStart3).join('\n'))) await sleep(200);
-      check('Eleven Auto, by a pause: reconnects with silence detection (0.8 s, normal sensitivity)', /eleven secret mode=auto .*turn=server_vad\/800ms\/thr=0.5\/create=true/.test(log.slice(pStart3).join('\n')), log.slice(pStart3).join('\n').match(/eleven secret.*/)?.[0]);
-      await S.evaluate(() => window.tolmacs.setAuto({ detect: 'semantic', eagerness: 'medium' }));
+      while (Date.now() - t4 < 8000 && !/eleven secret mode=auto .*semantic_vad\/high/.test(log.slice(pStart3).join('\n'))) await sleep(200);
+      const eagerOn = await S.locator('.top .turn-seg button[aria-checked="true"]').innerText();
+      check('Eleven Auto: Eager in Settings reconnects eagerly, and the top switch follows', eagerOn === 'Eager' && /eleven secret mode=auto .*turn=semantic_vad\/high\/create=true/.test(log.slice(pStart3).join('\n')), `${eagerOn} / ${log.slice(pStart3).join('\n').match(/eleven secret.*/)?.[0]}`);
+      await S.evaluate(() => window.tolmacs.setAuto({ eagerness: 'medium' }));
 
       // Stop
-      await waitFor(S, (s) => s.autoSettings.detect === 'semantic' && ['listening', 'hearing', 'translating'].includes(s.auto), 10000, 'Eleven Auto back on By meaning');
+      await sleep(800);
+      await waitFor(S, (s) => s.autoSettings.eagerness === 'medium' && ['listening', 'hearing', 'translating'].includes(s.auto), 10000, 'Eleven Auto back on Normal');
       await sleep(500);
       const closedBefore = log.filter((l) => /eleven ws closed/.test(l)).length;
       await S.locator('button.mic').click();

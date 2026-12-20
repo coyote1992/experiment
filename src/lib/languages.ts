@@ -3,14 +3,17 @@ import { langName, t, type Ui } from './i18n';
 /**
  * The translator: Gemini (translates while you speak), Eleven (Eleven Realtime Max: translates each
  * turn once you tap Done), Eleven Auto (one phone, hands-free: the model itself decides when each
- * person has finished), or 'echo', the connection test that sends your voice untranslated.
+ * person has finished), DeepL (Eleven's speech recognition, DeepL's translation and Eleven's voice,
+ * one after the other once you tap Done), or 'echo', the connection test that sends your voice untranslated.
  */
-export type ProviderId = 'gemini' | 'eleven' | 'eleven-auto' | 'echo';
+export type ProviderId = 'gemini' | 'eleven' | 'eleven-auto' | 'deepl' | 'echo';
 export type ModelId = Exclude<ProviderId, 'echo'>;
-/** The API key a model needs on the server. */
-export type KeyId = 'gemini' | 'eleven';
-export function keyOf(id: ModelId): KeyId {
-  return id === 'gemini' ? 'gemini' : 'eleven';
+/** The API keys a model needs on the server. */
+export type KeyId = 'gemini' | 'eleven' | 'deepl';
+export function keysOf(id: ModelId): KeyId[] {
+  if (id === 'gemini') return ['gemini'];
+  if (id === 'deepl') return ['eleven', 'deepl'];
+  return ['eleven'];
 }
 
 /**
@@ -92,6 +95,7 @@ export const PROVIDERS: { id: ModelId; name: string; model: string; solo?: boole
   { id: 'gemini', name: 'Gemini', model: 'Gemini 4 Live Translate' },
   { id: 'eleven', name: 'Eleven', model: 'Eleven Realtime Max · tap Talk and Done' },
   { id: 'eleven-auto', name: 'Eleven Auto', model: 'Eleven Realtime Max · decides the turns itself', solo: true },
+  { id: 'deepl', name: 'DeepL', model: 'Eleven speech recognition → DeepL → Eleven v4 Turbo voice' },
 ];
 
 export interface PairSupport {
@@ -110,6 +114,8 @@ export function pairSupport(provider: ProviderId, _src: Language, tgt: Language,
     if (!tgt.gemini) return { ok: false, label: 'Gemini', notes: [T('Gemini cannot translate into {lang}.', tgt)] };
     return { ok: true, label: 'Gemini 4 Live', notes: [] };
   }
+  // DeepL's own list of languages is checked by the server on each turn (it refuses what it lacks).
+  if (provider === 'deepl') return { ok: true, label: 'DeepL · Eleven v4', notes: [] };
   return { ok: true, label: provider === 'eleven-auto' ? 'Eleven Auto' : 'Eleven Realtime Max', notes: [] };
 }
 

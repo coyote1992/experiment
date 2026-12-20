@@ -185,7 +185,7 @@ const DELAY_HINTS: Record<Delay, string> = {
  * Auto how it decides that someone has finished (Eager · Normal · Patient, or the pause length).
  * Eleven (tap) speaks as soon as you tap Done, so it has nothing to set here.
  */
-export function TopControls({ conv, ui, solo }: { conv: Conversation; ui: Ui; solo: boolean }) {
+export function TopControls({ conv, ui, solo, lead }: { conv: Conversation; ui: Ui; solo: boolean; lead?: ReactNode }) {
   const s = useStore(conv.store);
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
   const options = providerOptionsFor(conv, s.provider, T, solo);
@@ -214,9 +214,23 @@ export function TopControls({ conv, ui, solo }: { conv: Conversation; ui: Ui; so
       />
     );
   }
+  const models = options.length > 1 ? <Segmented size="sm" className="model-seg" ariaLabel={T('Translation model')} value={s.provider} options={options} onChange={(v) => conv.setProvider(v)} /> : null;
+  // One phone offers up to four models: the switch gets the full width, and under it the language
+  // pair (`lead`) with the model's own setting beside it.
+  if (solo) {
+    return (
+      <div className="top-controls solo">
+        {models}
+        <div className="top-row">
+          {lead}
+          {second}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="top-controls">
-      {options.length > 1 ? <Segmented size="sm" className="model-seg" ariaLabel={T('Translation model')} value={s.provider} options={options} onChange={(v) => conv.setProvider(v)} /> : null}
+      {models}
       {second}
     </div>
   );

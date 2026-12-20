@@ -1,7 +1,7 @@
 import { ApiClient, ApiError, type ServerConfig } from './api';
 import { MicCapture } from './audio/capture';
 import { PcmPlayer, SmoothFeed } from './audio/player';
-import { DEFAULT_AUTO, DEFAULT_DELAYS, defaultPartnerLanguage, DELAYS, getLanguage, guessLanguage, keyOf, pairSupport, PROVIDERS, usesDelay, voiceFor, type AutoSettings, type Delay, type Delays, type Language, type ModelId, type ProviderId, type VoiceChoice } from './languages';
+import { DEFAULT_AUTO, DEFAULT_DELAYS, defaultPartnerLanguage, DELAYS, getLanguage, guessLanguage, keysOf, pairSupport, PROVIDERS, usesDelay, voiceFor, type AutoSettings, type Delay, type Delays, type Language, type ModelId, type ProviderId, type VoiceChoice } from './languages';
 import { whichLanguage } from './langdetect';
 import { langName, t, uiFor, type Ui } from './i18n';
 import type { PeerMessage, TurnMetrics, Voices } from './protocol';
@@ -248,7 +248,7 @@ export class Conversation {
   /** A model can be used if the server has its key (before the config loads, assume yes); the test always. */
   isUsable(id: ProviderId): boolean {
     const cfg = this.state.config;
-    return id === 'echo' || !cfg || Boolean(cfg.providers[keyOf(id)]);
+    return id === 'echo' || !cfg || keysOf(id).every((k) => Boolean(cfg.providers[k]));
   }
 
   async loadConfig(): Promise<void> {
@@ -257,7 +257,7 @@ export class Conversation {
       this.store.set({ config, configError: null });
       // A remembered model whose key has since gone (or never came) falls back to one that works.
       if (!this.isUsable(this.state.provider)) {
-        const fallback = PROVIDERS.find((p) => config.providers[keyOf(p.id)] && (!p.solo || this.solo));
+        const fallback = PROVIDERS.find((p) => keysOf(p.id).every((k) => config.providers[k]) && (!p.solo || this.solo));
         if (fallback) this.store.set({ provider: fallback.id });
       }
     } catch (err) {
@@ -581,7 +581,7 @@ export class Conversation {
     let active: ActiveTurn;
     const session = createSession(
       provider,
-      { source, target, support, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api },
+      { source, target, support, voice: voiceFor(s.settings.speakerVoices, source.id), api: this.api, context: this.recentContext(source.id) },
       {
         onTranscript: (t) => {
           this.patchTurn(turn.id, { source: t.source, translation: t.translation });
@@ -1316,6 +1316,18 @@ export class Conversation {
     this.store.set((s) => ({ turns: [...s.turns.slice(-60), turn] }));
   }
 
+  /** The last two things said, in `lang` (what was said, or its translation): helps DeepL with pronouns and tone. */
+  private recentContext(lang: string): string | undefined {
+    const lines: string[] = [];
+    for (let i = this.state.turns.length - 1; i >= 0 && lines.length < 2; i--) {
+      const t = this.state.turns[i];
+      if (t.status !== 'done') continue;
+      const text = t.srcLang === lang ? t.source : t.tgtLang === lang ? t.translation : '';
+      if (text.trim()) lines.unshift(text.trim());
+    }
+    return lines.length ? lines.join('\n').slice(-1000) : undefined;
+  }
+
   private findTurn(id: string): Turn | undefined {
     return this.state.turns.find((t) => t.id === id);
   }
@@ -1348,7 +1360,7 @@ function isDelay(ms: unknown): ms is Delay {
 }
 
 function isProvider(id: unknown): id is ProviderId {
-  return id === 'gemini' || id === 'eleven' || id === 'eleven-auto' || id === 'echo';
+  return id === 'gemini' || id === 'eleven' || id === 'eleven-auto' || id === 'deepl' || id === 'echo';
 }
 
 /** A delays object from storage or the other phone, if it is a valid one. */

@@ -1,4 +1,4 @@
-// Local stand-ins for the Gemini and ElevenLabs Realtime APIs, implementing the message shapes from their docs.
+// Local stand-ins for the Gemini, ElevenLabs (Realtime, Scribe, text to speech) and DeepL APIs, implementing the message shapes from their docs.
 // Used only by tests/e2e.mjs to exercise the app's adapters without real API keys.
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -130,6 +130,7 @@ const SAYS = { en: 'Hello, where is the station?', tr: 'Merhaba, istasyon nerede
 
 export function startEleven(port) {
   const sessions = new Map();
+  const scribeTokens = new Set();
   let n = 0;
   const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && req.url === '/v1/convai/realtime/client_secrets') {
@@ -158,11 +159,44 @@ export function startEleven(port) {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ value: secret, expires_at: Math.floor(Date.now() / 1000) + 600, session: s }));
     }
+    // Speech recognition (Scribe): a single-use token for the browser.
+    if (req.method === 'POST' && req.url.startsWith('/v1/single-use-token/realtime_scribe')) {
+      if (req.headers['xi-api-key'] !== 'mock') {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ detail: { status: 'invalid_api_key', message: 'Invalid API key' } }));
+      }
+      const token = `sutkn_mock_${++n}`;
+      scribeTokens.add(token);
+      note(`scribe token ${req.url.split('?')[1] ?? ''}`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ token }));
+    }
+    // Text to speech, streamed as raw PCM.
+    const tts = /^\/v1\/text-to-speech\/([^/]+)\/stream\?(.*)$/.exec(req.url);
+    if (req.method === 'POST' && tts) {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      if (req.headers['xi-api-key'] !== 'mock') {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ detail: { status: 'invalid_api_key', message: 'Invalid API key' } }));
+      }
+      const format = new URLSearchParams(tts[2]).get('output_format');
+      note(`tts voice=${tts[1]} model=${body.model_id} lang=${body.language_code} format=${format} text="${body.text}"`);
+      const pcm = sine(28800, 24000, 330); // 1.2 s
+      res.writeHead(200, { 'content-type': 'audio/pcm' });
+      // Chunks of odd sizes, as a network may cut them.
+      const cuts = [0, 4801, 19203, 38401, pcm.length];
+      cuts.slice(1).forEach((end, k) => setTimeout(() => {
+        res.write(pcm.subarray(cuts[k], end));
+        if (end === pcm.length) res.end();
+      }, 150 + k * 60));
+      return;
+    }
     res.writeHead(404);
     res.end();
   });
   const wss = new WebSocketServer({ server, handleProtocols: (protocols) => (protocols.has('realtime') ? 'realtime' : false) });
   wss.on('connection', (ws, req) => {
+    if (req.url.startsWith('/v1/speech-to-text/realtime')) return scribe(ws, req, scribeTokens);
     const protos = String(req.headers['sec-websocket-protocol'] ?? '').split(',').map((x) => x.trim());
     const secret = (protos.find((p) => p.startsWith('openai-insecure-api-key.')) ?? '').slice('openai-insecure-api-key.'.length);
     const sess = sessions.get(secret);
@@ -247,6 +281,66 @@ export function startEleven(port) {
       }
     });
     ws.on('close', () => note(`eleven ws closed after ${appends} appends`));
+  });
+  return new Promise((r) => server.listen(port, () => r(server)));
+}
+
+// ElevenLabs realtime speech recognition (Scribe): writes down what it hears; with
+// commit_strategy=manual it sends the final text of the turn when the app commits.
+function scribe(ws, req, tokens) {
+  const q = new URL(req.url, 'http://x').searchParams;
+  const ok = tokens.delete(q.get('token'));
+  note(`scribe ws model=${q.get('model_id')} format=${q.get('audio_format')} commit=${q.get('commit_strategy')} lang=${q.get('language_code')} token=${ok ? 'ok' : 'unknown'}`);
+  if (!ok) return ws.close(4001, 'invalid token');
+  const lang = q.get('language_code');
+  const send = (o) => ws.readyState === 1 && ws.send(JSON.stringify(o));
+  send({ message_type: 'session_started', session_id: 'scribe_mock', config: { sample_rate: 16000, audio_format: q.get('audio_format'), model_id: q.get('model_id') } });
+  let samples = 0;
+  let total = 0;
+  let partials = 0;
+  ws.on('message', (raw) => {
+    const m = JSON.parse(raw.toString());
+    if (m.message_type !== 'input_audio_chunk') return;
+    const n = Buffer.from(m.audio_base_64 || '', 'base64').length / 2;
+    samples += n;
+    total += n;
+    if (n && total === n) note(`scribe first chunk ${n} samples @${m.sample_rate}`);
+    // A word or two while the person is still talking.
+    const words = (SAYS[lang] ?? '').split(' ');
+    const shown = Math.min(words.length - 1, Math.floor(samples / 16000));
+    if (shown > partials) {
+      partials = shown;
+      send({ message_type: 'partial_transcript', text: words.slice(0, shown).join(' ') });
+    }
+    if (m.commit) {
+      note(`scribe commit after ${(samples / 16000).toFixed(1)} s of audio`);
+      send({ message_type: 'committed_transcript', text: samples ? SAYS[lang] ?? '' : '' });
+      samples = 0;
+      partials = 0;
+    }
+  });
+  ws.on('close', () => note(`scribe ws closed after ${(total / 16000).toFixed(1)} s`));
+}
+
+// DeepL (POST /v2/translate): translates the canned sentences between the four main languages.
+export function startDeepL(port) {
+  const server = http.createServer(async (req, res) => {
+    if (req.method === 'POST' && req.url === '/v2/translate') {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      if (req.headers.authorization !== 'DeepL-Auth-Key mock') {
+        res.writeHead(403, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ message: 'Authorization failure, check auth_key' }));
+      }
+      const text = body.text?.[0] ?? '';
+      note(`deepl src=${body.source_lang} tgt=${body.target_lang} model_type=${body.model_type} context=${body.context ? 'yes' : 'no'} text="${text}"`);
+      const to = String(body.target_lang).split('-')[0].toLowerCase();
+      const from = Object.keys(SAYS).find((k) => SAYS[k] === text);
+      const out = from && SAYS[to] ? SAYS[to] : `(${body.target_lang}) ${text}`;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ translations: [{ detected_source_language: (from ?? 'en').toUpperCase(), text: out, model_type_used: 'quality_optimized' }] }));
+    }
+    res.writeHead(404);
+    res.end();
   });
   return new Promise((r) => server.listen(port, () => r(server)));
 }

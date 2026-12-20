@@ -1,4 +1,4 @@
-// GET /api/config — tells the app which translation models (Gemini, Eleven) are configured on the server.
+// GET /api/config — tells the app which translation models (Gemini, Eleven, DeepL) are configured on the server.
 // Never returns secrets; only booleans and public model names.
 
 function accessOk(request: Request): boolean {
@@ -27,10 +27,16 @@ export function GET(request: Request): Response {
     providers: {
       gemini: Boolean(process.env.GEMINI_API_KEY),
       eleven: Boolean(process.env.ELEVENLABS_API_KEY),
+      // The DeepL model also needs ELEVENLABS_API_KEY (Eleven's speech recognition and voice).
+      deepl: Boolean(process.env.DEEPL_API_KEY),
     },
     // The AI practice partner writes and speaks its lines with Gemini.
     practice: Boolean(process.env.GEMINI_API_KEY),
-    models: { gemini: process.env.GEMINI_MODEL || 'gemini-4-live-translate', eleven: process.env.ELEVEN_REALTIME_MODEL || 'eleven_realtime_v1_max' },
+    models: {
+      gemini: process.env.GEMINI_MODEL || 'gemini-4-live-translate',
+      eleven: process.env.ELEVEN_REALTIME_MODEL || 'eleven_realtime_v1_max',
+      deepl: `${process.env.ELEVEN_STT_MODEL || 'scribe_v3_live'} → DeepL → ${process.env.ELEVEN_TTS_MODEL || 'eleven_v4_turbo'}`,
+    },
     // Extra ICE servers only when access is granted (they may contain TURN credentials).
     iceServers: ok ? parseIce() : null,
     peer: {

@@ -587,6 +587,23 @@ p {
 .turn-seg button {
   padding: 0 11px;
 }
+/* One phone: the model switch spans the width; the language pair and the model's setting below it. */
+.top-controls.solo {
+  flex: 1;
+  min-width: 0;
+}
+.top-controls.solo .model-seg button {
+  padding: 0 6px;
+}
+.top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.top-row .turn-seg {
+  flex: 0 1 auto;
+}
 .delay-seg button,
 .turn-seg button {
   font-variant-numeric: tabular-nums;

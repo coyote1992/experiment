@@ -191,8 +191,8 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
           <small>
             {T(
               solo
-                ? 'Gemini (Gemini 4 Live Translate) translates while you speak. Eleven (Eleven Realtime Max) waits for Done, then says the whole turn at once. Eleven Auto needs no tapping: it decides itself when each of you has finished.'
-                : 'Gemini (Gemini 4 Live Translate) translates while you speak. Eleven (Eleven Realtime Max) waits for Done, then says the whole turn at once.',
+                ? 'Gemini (Gemini 4 Live Translate) translates while you speak. Eleven (Eleven Realtime Max) waits for Done, then says the whole turn at once. Eleven Auto needs no tapping: it decides itself when each of you has finished. DeepL: Eleven writes down what you say, DeepL translates it when you tap Done (it only ever translates), and an Eleven voice says it.'
+                : 'Gemini (Gemini 4 Live Translate) translates while you speak. Eleven (Eleven Realtime Max) waits for Done, then says the whole turn at once. DeepL: Eleven writes down what you say, DeepL translates it when you tap Done (it only ever translates), and an Eleven voice says it.',
             )}
           </small>
         </div>
@@ -208,19 +208,24 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
           </div>
         )}
         <div className="providers">
-          {(['gemini', 'eleven'] as KeyId[]).map((k) => {
+          {(['gemini', 'eleven', 'deepl'] as KeyId[]).map((k) => {
             const ok = !cfg || cfg.providers[k];
+            const names: Record<KeyId, [string, string]> = {
+              gemini: ['Gemini', cfg?.models.gemini ?? 'gemini-4-live-translate'],
+              eleven: ['Eleven', cfg?.models.eleven ?? 'eleven_realtime_v1_max'],
+              deepl: ['DeepL', cfg?.models.deepl ?? 'scribe_v3_live → DeepL → eleven_v4_turbo'],
+            };
             return (
               <div key={k} className="provider-row">
                 <span className={`pill ${ok ? 'ok' : 'missing'}`}>{T(ok ? 'ready' : 'no key')}</span>
                 <span>
-                  <b>{k === 'gemini' ? 'Gemini' : 'Eleven'}</b> · {k === 'gemini' ? (cfg?.models.gemini ?? 'gemini-4-live-translate') : (cfg?.models.eleven ?? 'eleven_realtime_v1_max')}
+                  <b>{names[k][0]}</b> · {names[k][1]}
                 </span>
               </div>
             );
           })}
-          {cfg && !(cfg.providers.gemini && cfg.providers.eleven) ? (
-            <small>{T('To add a key: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, ELEVENLABS_API_KEY), then redeploy.')}</small>
+          {cfg && !(cfg.providers.gemini && cfg.providers.eleven && cfg.providers.deepl) ? (
+            <small>{T('To add a key: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, ELEVENLABS_API_KEY, DEEPL_API_KEY), then redeploy. DeepL also needs the ElevenLabs key.')}</small>
           ) : null}
         </div>
       </section>

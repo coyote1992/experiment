@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
-import { startGemini, startEleven, log } from './mock-providers.mjs';
+import { startGemini, startEleven, startDeepL, log } from './mock-providers.mjs';
 
 // Playwright is pre-installed globally in the dev container; require() resolves it.
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -60,11 +60,14 @@ const env = {
   ELEVENLABS_API_KEY: 'mock',
   ELEVEN_API_BASE: 'http://127.0.0.1:7104',
   ELEVEN_WS_URL: 'ws://127.0.0.1:7104/v1/convai/realtime',
+  DEEPL_API_KEY: 'mock',
+  DEEPL_API_URL: 'http://127.0.0.1:7105',
 };
 Object.assign(process.env, env);
 
 await startGemini(7101);
 await startEleven(7104);
+await startDeepL(7105);
 
 const vite = await createServer({ server: { port: PORT, host: '127.0.0.1' }, logLevel: 'error' });
 await vite.listen();
@@ -122,7 +125,7 @@ try {
   check('A gets a room URL and the access code is removed from it', /\/r\/[a-z0-9]{6}$/.test(roomUrl), roomUrl);
   await waitFor(A, (s) => s.config?.access.ok, 5000, 'config');
   const sA0 = await state(A);
-  check('Server reports Gemini and Eleven configured (Palabra is gone)', sA0.config.providers.gemini && sA0.config.providers.eleven && Object.keys(sA0.config.providers).join() === 'gemini,eleven', JSON.stringify(sA0.config.providers));
+  check('Server reports Gemini, Eleven and DeepL configured', sA0.config.providers.gemini && sA0.config.providers.eleven && sA0.config.providers.deepl && Object.keys(sA0.config.providers).join() === 'gemini,eleven,deepl', JSON.stringify(sA0.config.providers));
   check('The delay is a Gemini setting and starts at 2 s', sA0.delays.gemini === 2000 && Object.keys(sA0.delays).join() === 'gemini', JSON.stringify(sA0.delays));
   await pickLang(A, 'Magyar');
   const lobbyText = await A.locator('.lobby-card').innerText();
@@ -222,7 +225,7 @@ try {
     await runTurn('test audio', { ms: 2000, name: 'test mode' });
     await A.locator('.top .model-seg button', { hasText: 'Gemini' }).click();
     await waitFor(B, (s) => s.provider === 'gemini', 5000, 'B leaves test mode');
-    check('While test mode is on the model switch shows Test; picking Gemini leaves it on both phones', models.join('|') === 'Gemini|Eleven|Teszt' && (await state(A)).provider === 'gemini', models.join(' | '));
+    check('While test mode is on the model switch shows Test; picking Gemini leaves it on both phones', models.join('|') === 'Gemini|Eleven|DeepL|Teszt' && (await state(A)).provider === 'gemini', models.join(' | '));
   }
 
   // ── Gemini (mock) — HU speaker → EN listener. The mock streams silent filler until the session
@@ -239,7 +242,7 @@ try {
     const seg = B.locator('.top .delay-seg');
     const labels = await seg.locator('button').allInnerTexts();
     const models = await B.locator('.top .model-seg button').allInnerTexts();
-    check('Two phones: the top bar has the model switch (Gemini · Eleven, no Eleven Auto) and under it the delay switch (Live · 2 s · 4 s)', models.join('|') === 'Gemini|Eleven' && labels.join('|') === 'Live|2 s|4 s', `${models.join(' | ')} / ${labels.join(' | ')}`);
+    check('Two phones: the top bar has the model switch (Gemini · Eleven · DeepL, no Eleven Auto) and under it the delay switch (Live · 2 s · 4 s)', models.join('|') === 'Gemini|Eleven|DeepL' && labels.join('|') === 'Live|2 s|4 s', `${models.join(' | ')} / ${labels.join(' | ')}`);
     const labelsHu = await A.locator('.top .delay-seg button').allInnerTexts();
     check('The delay switch speaks Hungarian on the Hungarian phone (Élő · 2 mp · 4 mp)', labelsHu.join('|') === 'Élő|2 mp|4 mp', labelsHu.join(' | '));
     await seg.locator('button', { hasText: 'Live' }).click();
@@ -284,6 +287,26 @@ try {
     check("Back on Gemini its delay is still 2 s", sB.delays.gemini === 2000 && (await B.locator('.top .delay-seg').count()) === 1, JSON.stringify(sB.delays));
   }
 
+  // ── DeepL (mocks): Eleven's speech recognition writes it down, DeepL translates at Done, an Eleven voice says it
+  {
+    await B.locator('.top .model-seg button', { hasText: 'DeepL' }).click();
+    await waitFor(A, (s) => s.provider === 'deepl', 5000, 'A follows DeepL');
+    check('DeepL has no delay switch either (it says the turn once it is over)', (await A.locator('.top .delay-seg').count()) === 0);
+    const dStart = log.length;
+    const dl = await runTurn('Hello, where is the station?', { name: 'deepl', maxFinishMs: 4000 });
+    const dLog = log.slice(dStart).join('\n');
+    check('DeepL: the turn is labelled DeepL · Eleven v4', dl.turnB.label === 'DeepL · Eleven v4', dl.turnB.label);
+    check("DeepL: the speaker's words are written down by Eleven (Hungarian)", dl.turnA.source === 'Szia, hol van az állomás?' && dl.turnB.source === 'Szia, hol van az állomás?', `"${dl.turnA.source}"`);
+    check('DeepL: the browser gets a one-time speech-recognition token and streams 16 kHz audio to Scribe v3 Live, Hungarian, ending the turn itself', /scribe token max_session_duration_seconds=600/.test(dLog) && /scribe ws model=scribe_v3_live format=pcm_16000 commit=manual lang=hu token=ok/.test(dLog) && /scribe first chunk 1600 samples @16000/.test(dLog), dLog.match(/scribe ws.*/)?.[0]);
+    check('DeepL: Done commits the turn, then DeepL translates Hungarian → English (US), with the conversation so far as context', /scribe commit after [\d.]+ s of audio[\s\S]*deepl src=HU tgt=EN-US model_type=prefer_quality_optimized context=yes text="Szia, hol van az állomás\?"/.test(dLog), dLog.match(/deepl src.*/)?.[0]);
+    check('DeepL: Eleven v4 Turbo says it in English in a male voice (Brian), as 24 kHz PCM', /tts voice=nPczCjzI2devNBz1zQrb model=eleven_v4_turbo lang=en format=pcm_24000 text="Hello, where is the station\?"/.test(dLog), dLog.match(/tts voice.*/)?.[0]);
+    check('DeepL: the listener hears all of it at once (1.2 s, odd-sized chunks put back together)', dl.turnB.hasAudio && Math.abs((dl.turnA.metrics?.audioSec ?? 0) - 1.2) < 0.05 && dl.playDelay !== null && dl.playDelay < 500, `audioSec=${dl.turnA.metrics?.audioSec} playDelay=${dl.playDelay}`);
+    check('DeepL: the time from Done to the first translated sound is measured', typeof dl.turnA.metrics?.afterStopMs === 'number', JSON.stringify(dl.turnA.metrics));
+    await A.screenshot({ path: path.join(OUT, '4d-speaker-deepl.png') });
+    await A.evaluate(() => window.tolmacs.setProvider('gemini'));
+    await waitFor(B, (s) => s.provider === 'gemini', 5000, 'B back to Gemini');
+  }
+
   // ── Push-to-talk: hold the mic while talking, let go to finish
   {
     const before = (await state(B)).turns.length;
@@ -325,6 +348,8 @@ try {
   await fromB('TR→EN gemini');
   await runTurn('Merhaba, istasyon nerede?', { name: 'EN→TR eleven', provider: 'eleven' });
   await fromB('TR→EN eleven');
+  await runTurn('Merhaba, istasyon nerede?', { name: 'EN→TR deepl', provider: 'deepl' });
+  await fromB('TR→EN deepl');
   await A.evaluate(() => window.tolmacs.setProvider('gemini'));
   await waitFor(B, (s) => s.provider === 'gemini', 5000, 'B back to Gemini');
   const trLog = log.slice(logStart).join('\n');
@@ -332,6 +357,8 @@ try {
   check('TR→EN: Gemini is asked for English, the Turkish speaker sounds female (Kore)', /gemini token .*target=en voice=Kore/.test(trLog));
   check('EN→TR: Eleven translates English into Turkish in a male voice (brian)', /eleven secret mode=tap .*langs=en>tr voice=brian hint=en /.test(trLog));
   check('TR→EN: Eleven translates Turkish into English in a female voice (sarah)', /eleven secret mode=tap .*langs=tr>en voice=sarah hint=tr /.test(trLog));
+  check('EN→TR with DeepL: English → Turkish, said by the male voice (Brian) in Turkish', /deepl src=EN tgt=TR /.test(trLog) && /tts voice=nPczCjzI2devNBz1zQrb model=eleven_v4_turbo lang=tr /.test(trLog));
+  check('TR→EN with DeepL: Turkish → English (US), said by the female voice (Sarah) in English', /deepl src=TR tgt=EN-US /.test(trLog) && /tts voice=EXAVITQu4vr4xnSDxMaL model=eleven_v4_turbo lang=en /.test(trLog));
   {
     // A voice change on one phone reaches the other
     await A.evaluate(() => window.tolmacs.setVoice('tr', 'male'));
@@ -350,7 +377,7 @@ try {
   const settingsText = await A.locator('.sheet').innerText();
   check('Settings ask for no name and no access code', (await A.locator('.sheet input:not([type=checkbox])').count()) === 0, settingsText.match(/Name|Access code/)?.[0] ?? '');
   check('Settings no longer offer hands-free or auto-stop', !/Hands-free|Stop automatically/i.test(settingsText));
-  check('Settings: Gemini and Eleven Realtime Max, no Palabra; the delay is for Gemini', /Gemini/.test(settingsText) && /Eleven Realtime Max/.test(settingsText) && !/Palabra|Qwen/.test(settingsText) && /Translation delay · Gemini/.test(settingsText), settingsText.match(/Translation delay[^\n]*/)?.[0]);
+  check('Settings: Gemini, Eleven Realtime Max and DeepL (speech recognition → DeepL → voice), no Palabra; the delay is for Gemini', /Gemini/.test(settingsText) && /Eleven Realtime Max/.test(settingsText) && /scribe_v3_live → DeepL → eleven_v4_turbo/.test(settingsText) && /DeepL translates it when you tap Done/.test(settingsText) && !/Palabra|Qwen/.test(settingsText) && /Translation delay · Gemini/.test(settingsText), settingsText.match(/Translation delay[^\n]*/)?.[0]);
   check('Two phones: no Eleven Auto settings (it is one-phone only)', !/Patience|Speech recognition tuned to/.test(settingsText));
   await A.keyboard.press('Escape');
 
@@ -411,6 +438,25 @@ try {
     check('A remembered model without a key falls back to Gemini, and the switch hides it', provider === 'gemini' && (await D.locator('.top .model-seg').count()) === 0, provider);
     await D.screenshot({ path: path.join(OUT, '9-one-model.png') });
     await ctx.close();
+    {
+      const ctx3 = await browser.newContext(phone);
+      await ctx3.addInitScript(() => localStorage.setItem('tolmacs.provider', JSON.stringify({ id: 'deepl', ts: Date.now() })));
+      await ctx3.route('**/api/config', async (route) => {
+        const res = await route.fetch();
+        const cfg = await res.json();
+        cfg.providers.deepl = false;
+        await route.fulfill({ response: res, json: cfg });
+      });
+      const F = await ctx3.newPage();
+      await F.goto(`http://127.0.0.1:${PORT}/?code=letmein`);
+      await F.waitForSelector('button.btn-xl');
+      await F.click('button.btn-xl');
+      await F.waitForSelector('.top .model-seg');
+      const models = await F.locator('.top .model-seg button').allInnerTexts();
+      const provider = await F.evaluate(() => window.tolmacs.state.provider);
+      check('Without DEEPL_API_KEY a remembered DeepL choice falls back, and the switch leaves DeepL out', provider === 'gemini' && models.join('|') === 'Gemini|Eleven', `${provider} / ${models.join(' | ')}`);
+      await ctx3.close();
+    }
     for (const old of ['qwen', 'palabra']) {
       const ctx2 = await browser.newContext(phone);
       await ctx2.addInitScript((id) => localStorage.setItem('tolmacs.provider', JSON.stringify({ id, ts: Date.now() })), old);
@@ -530,7 +576,12 @@ try {
     check('One phone: the English speaker sounds male in Turkish (Charon), the Turkish speaker female in English (Kore)', /gemini token .*target=tr voice=Charon/.test(sLog) && /gemini token .*target=en voice=Kore/.test(sLog));
 
     const soloModels = await S.locator('.top .model-seg button').allInnerTexts();
-    check('One phone: the model switch offers Gemini · Eleven · Eleven Auto', soloModels.join('|') === 'Gemini|Eleven|Eleven Auto', soloModels.join(' | '));
+    check('One phone: the model switch offers Gemini · Eleven · Eleven Auto · DeepL', soloModels.join('|') === 'Gemini|Eleven|Eleven Auto|DeepL', soloModels.join(' | '));
+    {
+      const seg = await S.locator('.top .model-seg').boundingBox();
+      const pair = await S.locator('.top .pair-btn').boundingBox();
+      check('One phone: the four models fit across the screen, the language pair below them', seg.x >= 0 && seg.x + seg.width <= 390 && pair.y >= seg.y + seg.height, `switch ${Math.round(seg.x)}–${Math.round(seg.x + seg.width)} px, pair at y=${Math.round(pair.y)}`);
+    }
     await S.locator('.top .model-seg button', { hasText: /^Eleven$/ }).click();
     const pStart = log.length;
     const r3 = await soloTurn(3200);
@@ -541,6 +592,18 @@ try {
     );
     await sleep(400);
     await S.screenshot({ path: path.join(OUT, '13b-one-phone-eleven.png') });
+
+    await S.locator('.top .model-seg button', { hasText: 'DeepL' }).click();
+    const dsStart = log.length;
+    const r5 = await soloTurn(3200);
+    const dsLog = log.slice(dsStart).join('\n');
+    check(
+      'One phone with DeepL (the toggle has flipped to the Turkish speaker): Turkish → English, said after Done in the female voice',
+      r5.turn.status === 'done' && r5.turn.hasAudio && r5.turn.source === 'Merhaba, istasyon nerede?' && r5.turn.translation === 'Hello, where is the station?' && r5.playedAfter && !r5.playedWhileTalking && /scribe ws .*lang=tr /.test(dsLog) && /deepl src=TR tgt=EN-US /.test(dsLog) && /tts voice=EXAVITQu4vr4xnSDxMaL .*lang=en /.test(dsLog),
+      `"${r5.turn.translation}" label=${r5.turn.label} metrics=${JSON.stringify(r5.turn.metrics)}`,
+    );
+    await sleep(400);
+    await S.screenshot({ path: path.join(OUT, '13c-one-phone-deepl.png') });
 
     // ── Eleven Auto: tap Start once, then just talk; the model decides when each person has finished
     {

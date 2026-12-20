@@ -22,6 +22,8 @@ export interface SessionOptions {
   /** Voice of the translated speech (follows the speaker: their language's voice setting). */
   voice: VoiceChoice;
   api: ApiClient;
+  /** What was said just before, in the source language (DeepL uses it; it is not translated). */
+  context?: string;
 }
 
 interface Segment {

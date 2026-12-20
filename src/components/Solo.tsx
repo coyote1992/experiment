@@ -49,12 +49,18 @@ export function Solo({ conv }: { conv: Conversation }) {
     <div className={`app solo glow-${side} ${busy ? 'busy' : ''}`} ref={levelRef}>
       <div className="glow" aria-hidden />
       <header className="top">
-        <button type="button" className="pair-btn" onClick={() => setSheet('langs')} aria-label={`${T('Languages')}: ${langTitle(langs.me, ui)} ⇄ ${langTitle(langs.other, ui)}`}>
-          <b className="me">{langs.me.id.toUpperCase()}</b>
-          <Icon name="swap" size={16} />
-          <b className="other">{langs.other.id.toUpperCase()}</b>
-        </button>
-        <TopControls conv={conv} ui={ui} solo />
+        <TopControls
+          conv={conv}
+          ui={ui}
+          solo
+          lead={
+            <button type="button" className="pair-btn" onClick={() => setSheet('langs')} aria-label={`${T('Languages')}: ${langTitle(langs.me, ui)} ⇄ ${langTitle(langs.other, ui)}`}>
+              <b className="me">{langs.me.id.toUpperCase()}</b>
+              <Icon name="swap" size={16} />
+              <b className="other">{langs.other.id.toUpperCase()}</b>
+            </button>
+          }
+        />
       </header>
 
       <Captions conv={conv} ui={ui} turns={turns} perspective="solo">

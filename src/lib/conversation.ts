@@ -1,11 +1,13 @@
 import { ApiClient, ApiError, type ServerConfig } from './api';
 import { MicCapture } from './audio/capture';
 import { PcmPlayer, SmoothFeed } from './audio/player';
-import { DEFAULT_DELAYS, defaultPartnerLanguage, delayModel, DELAYS, getLanguage, guessLanguage, pairSupport, PROVIDERS, voiceFor, type Delay, type Delays, type Language, type ModelId, type ProviderId, type VoiceChoice } from './languages';
+import { DEFAULT_AUTO, DEFAULT_DELAYS, defaultPartnerLanguage, DELAYS, getLanguage, guessLanguage, keyOf, pairSupport, PROVIDERS, usesDelay, voiceFor, type AutoSettings, type Delay, type Delays, type Language, type ModelId, type ProviderId, type VoiceChoice } from './languages';
+import { whichLanguage } from './langdetect';
 import { langName, t, uiFor, type Ui } from './i18n';
 import type { PeerMessage, TurnMetrics, Voices } from './protocol';
 import { CAPTURE_RATE, FRAME_MS, FRAME_SAMPLES } from './audio/capture';
 import { createSession, type TranslationSession } from './providers';
+import { ElevenAuto, type AutoEvents, type AutoState } from './providers/eleven';
 import { peerOptions, Room, type LinkStatus } from './room';
 import { Store } from './store';
 import { base64ToInt16, loadJSON, saveJSON, sleep, uid } from './util';
@@ -65,6 +67,8 @@ export interface Settings {
   speakerVoices: Voices;
   speakerVoicesTs: number;
   monitor: boolean;
+  /** Eleven Auto (one phone, hands-free): how it decides that someone has finished, its voice. */
+  auto: AutoSettings;
 }
 
 export interface Partner {
@@ -78,10 +82,10 @@ export interface State {
   config: ServerConfig | null;
   configError: string | null;
   settings: Settings;
-  /** Gemini, Palabra or the connection test; shared by both phones (newest change wins). */
+  /** Gemini, Eleven, Eleven Auto (one phone) or the connection test; shared by both phones (newest change wins). */
   provider: ProviderId;
   providerTs: number;
-  /** How long the listener's phone holds the translation before playing it, per model; shared by both phones. */
+  /** How long the listener's phone holds Gemini's translation before playing it; shared by both phones. */
   delays: Delays;
   delayTs: number;
   link: LinkStatus;
@@ -97,6 +101,31 @@ export interface State {
   practice: PracticePartner | null;
   /** One-phone mode: who speaks next (switches to the other person after each turn). */
   soloSide: SoloSide;
+  /** Eleven Auto: off, connecting, or running (listening / hearing someone / translating). */
+  auto: 'off' | 'connecting' | AutoState;
+}
+
+/** A running Eleven Auto conversation. */
+interface AutoCtl {
+  session: ElevenAuto;
+  langs: [Language, Language];
+  startedAt: number;
+  unsubscribe: () => void;
+  /** The model's item ids (someone's words) and reply ids → our turn ids. */
+  items: Map<string, string>;
+  replies: Map<string, string>;
+  /** Turns the model has not started to answer yet, oldest first. */
+  waiting: string[];
+  /** The newest turn, and who it was (to guess the next speaker until the words tell). */
+  latest: string;
+  lastSide: SoloSide;
+  /** When the last person stopped talking; per turn, that moment (for the "starts after" timing). */
+  speechEndAt: number;
+  endAt: Map<string, number>;
+  firstAudio: Map<string, number>;
+  /** The model hears silence until then: the loudspeaker is talking. */
+  mutedUntil: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface ActiveTurn {
@@ -134,6 +163,7 @@ function defaultSettings(): Settings {
     speakerVoices: {},
     speakerVoicesTs: 0,
     monitor: false,
+    auto: DEFAULT_AUTO,
   };
 }
 
@@ -165,8 +195,10 @@ export class Conversation {
   private practiceRun = 0;
   private practiceHistory: { who: 'npc' | 'user'; text: string }[] = [];
   private practiceSession: TranslationSession | null = null;
-  /** Per turn: the translated sound, held for its model's delay so it plays smoothly (see SmoothFeed). */
-  private smooth = new Map<string, { feed: SmoothFeed; model: ModelId }>();
+  /** Per turn: the translated sound, held for Gemini's delay so it plays smoothly (see SmoothFeed). */
+  private smooth = new Map<string, { feed: SmoothFeed; delayed: boolean }>();
+  private autoCtl: AutoCtl | null = null;
+  private autoRestart?: ReturnType<typeof setTimeout>;
   /** The model to go back to when test mode is turned off. */
   private modelBeforeTest: ModelId = 'gemini';
   readonly deviceId = deviceId();
@@ -174,14 +206,18 @@ export class Conversation {
   constructor(room: string) {
     const savedProvider = loadJSON<{ id: string; ts: number }>(PROVIDER_KEY, { id: 'gemini', ts: 0 });
     const savedDelays = loadJSON<{ delays: unknown; ts: number }>(DELAY_KEY, { delays: null, ts: 0 });
+    const saved = loadJSON<Partial<Settings>>(SETTINGS_KEY, {});
+    const settings: Settings = { ...defaultSettings(), ...saved, auto: { ...DEFAULT_AUTO, ...saved.auto } };
+    // Earlier versions also offered Qwen and Palabra: anything unknown is Gemini now. Eleven Auto is one-phone only.
+    let provider: ProviderId = isProvider(savedProvider.id) ? savedProvider.id : 'gemini';
+    if (provider === 'eleven-auto' && settings.mode === 'two') provider = 'eleven';
     this.store = new Store<State>({
       phase: 'lobby',
       room,
       config: null,
       configError: null,
-      settings: { ...defaultSettings(), ...loadJSON<Partial<Settings>>(SETTINGS_KEY, {}) },
-      // Earlier versions also offered Qwen: anything unknown is Gemini now.
-      provider: isProvider(savedProvider.id) ? savedProvider.id : 'gemini',
+      settings,
+      provider,
       providerTs: savedProvider.ts,
       delays: readDelays(savedDelays.delays) ?? DEFAULT_DELAYS,
       delayTs: savedDelays.ts,
@@ -197,6 +233,7 @@ export class Conversation {
       toast: null,
       practice: null,
       soloSide: 'me',
+      auto: 'off',
     });
     setInterval(() => this.poll(), 200);
   }
@@ -210,7 +247,7 @@ export class Conversation {
   /** A model can be used if the server has its key (before the config loads, assume yes); the test always. */
   isUsable(id: ProviderId): boolean {
     const cfg = this.state.config;
-    return id === 'echo' || !cfg || Boolean(cfg.providers[id]);
+    return id === 'echo' || !cfg || Boolean(cfg.providers[keyOf(id)]);
   }
 
   async loadConfig(): Promise<void> {
@@ -219,7 +256,7 @@ export class Conversation {
       this.store.set({ config, configError: null });
       // A remembered model whose key has since gone (or never came) falls back to one that works.
       if (!this.isUsable(this.state.provider)) {
-        const fallback = PROVIDERS.find((p) => config.providers[p.id]);
+        const fallback = PROVIDERS.find((p) => config.providers[keyOf(p.id)] && (!p.solo || this.solo));
         if (fallback) this.store.set({ provider: fallback.id });
       }
     } catch (err) {
@@ -278,11 +315,13 @@ export class Conversation {
 
   setMode(mode: Settings['mode']): void {
     if (mode === this.state.settings.mode) return;
+    this.stopAuto();
     if (this.active) {
       this.toast(this.tr('Finish this turn first'));
       return;
     }
     this.updateSettings({ mode });
+    if (mode === 'two' && this.state.provider === 'eleven-auto') this.setProvider('eleven');
     if (this.state.phase !== 'live') return;
     this.dropSmooth();
     this.player.stop();
@@ -303,7 +342,7 @@ export class Conversation {
   }
 
   setSoloSide(side: SoloSide): void {
-    if (this.active) return;
+    if (this.active || this.autoCtl) return;
     this.store.set({ soloSide: side });
   }
 
@@ -349,6 +388,8 @@ export class Conversation {
     }
     this.store.set({ settings });
     saveJSON(SETTINGS_KEY, settings);
+    // Eleven Auto is set up when its session starts: new languages or settings need a new session.
+    if (this.autoCtl && (settings.lang !== prev.lang || settings.practiceLang !== prev.practiceLang || JSON.stringify(settings.auto) !== JSON.stringify(prev.auto))) this.restartAuto();
     if (settings.lang !== prev.lang) {
       this.room?.send({ t: 'profile', lang: settings.lang });
     }
@@ -364,10 +405,12 @@ export class Conversation {
     if (!this.active) this.store.set((s) => ({ soloSide: s.soloSide === 'me' ? 'other' : 'me' }));
   }
 
-  /** The model switch (Gemini / Palabra) or the connection test; changes it for both phones. */
+  /** The model switch (Gemini / Eleven / Eleven Auto) or the connection test; changes it for both phones. */
   setProvider(id: ProviderId): void {
+    if (id === 'eleven-auto' && !this.solo) id = 'eleven';
+    if (id !== 'eleven-auto') this.stopAuto();
     if (id !== 'echo') this.modelBeforeTest = id;
-    else if (this.state.provider !== 'echo') this.modelBeforeTest = delayModel(this.state.provider);
+    else if (this.state.provider !== 'echo') this.modelBeforeTest = this.state.provider;
     const ts = Date.now();
     this.store.set({ provider: id, providerTs: ts });
     saveJSON(PROVIDER_KEY, { id, ts });
@@ -379,15 +422,15 @@ export class Conversation {
     this.setProvider(on ? 'echo' : this.isUsable(this.modelBeforeTest) ? this.modelBeforeTest : 'gemini');
   }
 
-  /** The current model's delay (Live, 2 s or 4 s). */
+  /** Gemini's delay (Live, 2 s or 4 s). */
   get delay(): Delay {
-    return this.state.delays[delayModel(this.state.provider)];
+    return this.state.delays.gemini;
   }
 
-  /** Live, 2 s or 4 s for the current model: how long the listener's phone holds its translation first. Shared with the partner. */
+  /** Live, 2 s or 4 s: how long the listener's phone holds Gemini's translation first. Shared with the partner. */
   setDelay(ms: Delay): void {
     if (!isDelay(ms)) return;
-    const delays = { ...this.state.delays, [delayModel(this.state.provider)]: ms };
+    const delays: Delays = { gemini: ms };
     const ts = Date.now();
     this.applyDelays(delays, ts);
     this.room?.send({ t: 'delay', delays, ts });
@@ -397,8 +440,9 @@ export class Conversation {
     this.store.set({ delays, delayTs: ts });
     saveJSON(DELAY_KEY, { delays, ts });
     // A turn that is playing right now follows the new setting too.
-    for (const { feed, model } of this.smooth.values()) {
-      feed.ms = delays[model];
+    for (const { feed, delayed } of this.smooth.values()) {
+      if (!delayed) continue;
+      feed.ms = delays.gemini;
       if (feed.ms === 0) feed.flush();
     }
   }
@@ -409,6 +453,11 @@ export class Conversation {
     const ts = Date.now();
     this.updateSettings({ speakerVoices: voices, speakerVoicesTs: ts });
     this.room?.send({ t: 'speakerVoices', voices, ts });
+  }
+
+  /** Eleven Auto's settings (turn detection, voice, recognition hint); a running session restarts with them. */
+  setAuto(patch: Partial<AutoSettings>): void {
+    this.updateSettings({ auto: { ...this.state.settings.auto, ...patch } });
   }
 
   voiceFor(lang: string): VoiceChoice {
@@ -436,6 +485,12 @@ export class Conversation {
       void this.retryMic();
       return;
     }
+    if (this.solo && this.state.provider === 'eleven-auto') {
+      // Hands-free: the button starts and stops the whole conversation.
+      if (this.autoCtl) this.stopAuto();
+      else void this.startAuto();
+      return;
+    }
     if (this.active?.stopping) {
       this.toast(this.tr('Still translating — one moment'));
       return;
@@ -450,6 +505,7 @@ export class Conversation {
   }
 
   micUp(): void {
+    if (this.autoCtl) return;
     if (this.micStopOnUp) {
       this.micStopOnUp = false;
       void this.stopTurn(RELEASE_TAIL_MS);
@@ -462,7 +518,7 @@ export class Conversation {
   // ───────────────────────────── speaking turn ─────────────────────────────
 
   async startTurn(): Promise<void> {
-    if (this.active) return;
+    if (this.active || this.autoCtl) return;
     const s = this.state;
     const solo = this.solo;
     const side = s.soloSide;
@@ -473,7 +529,7 @@ export class Conversation {
     }
     const source = solo ? this.sideLanguage(side) : getLanguage(s.settings.lang);
     const target = solo ? this.sideLanguage(side === 'me' ? 'other' : 'me') : this.targetLanguage();
-    const provider = s.provider;
+    const provider: ProviderId = s.provider === 'eleven-auto' ? 'eleven' : s.provider;
     const support = pairSupport(provider, source, target, this.ui);
     const providerName = modelName(provider, this.ui);
     if (!support.ok) {
@@ -667,6 +723,8 @@ export class Conversation {
     if (a.firstAudioAt !== undefined) m.firstAudioMs = Math.max(0, a.firstAudioAt - (a.firstSpeechAt ?? a.startedAt));
     if (a.stopAt !== undefined) m.tailMs = a.lastAudioAt && a.lastAudioAt > a.stopAt ? a.lastAudioAt - a.stopAt : 0;
     if (a.audioSamples) m.audioSec = a.audioSamples / a.audioRate;
+    // Eleven answers once the turn is over: how long after Done it started to speak.
+    if (a.turn.provider !== 'gemini' && a.turn.provider !== 'echo' && a.firstAudioAt !== undefined && a.stopAt !== undefined && a.firstAudioAt >= a.stopAt) m.afterStopMs = a.firstAudioAt - a.stopAt;
     return m;
   }
 
@@ -702,9 +760,10 @@ export class Conversation {
       case 'hello': {
         const isNew = !this.state.partner || this.state.partner.deviceId !== m.deviceId;
         this.store.set({ partner: { lang: m.lang, deviceId: m.deviceId }, partnerOnline: true });
-        if (m.providerTs > this.state.providerTs && isProvider(m.provider) && this.isUsable(m.provider)) {
-          this.store.set({ provider: m.provider, providerTs: m.providerTs });
-          saveJSON(PROVIDER_KEY, { id: m.provider, ts: m.providerTs });
+        const provider = m.provider === 'eleven-auto' ? 'eleven' : m.provider;
+        if (m.providerTs > this.state.providerTs && isProvider(provider) && this.isUsable(provider)) {
+          this.store.set({ provider, providerTs: m.providerTs });
+          saveJSON(PROVIDER_KEY, { id: provider, ts: m.providerTs });
         }
         const delays = readDelays(m.delays);
         if (delays && (m.delayTs ?? 0) > this.state.delayTs) this.applyDelays(delays, m.delayTs ?? 0);
@@ -719,20 +778,22 @@ export class Conversation {
       case 'profile':
         this.store.set((s) => ({ partner: s.partner ? { ...s.partner, lang: m.lang } : { lang: m.lang, deviceId: '' } }));
         break;
-      case 'provider':
-        if (m.ts > this.state.providerTs && isProvider(m.id) && this.isUsable(m.id)) {
-          this.store.set({ provider: m.id, providerTs: m.ts });
-          saveJSON(PROVIDER_KEY, { id: m.id, ts: m.ts });
-          if (m.id === 'echo') this.toast(this.tr('Your partner turned on test mode'));
-          else this.toast(this.tr('Model switched to {name}', { name: modelName(m.id, this.ui) }));
+      case 'provider': {
+        const id = m.id === 'eleven-auto' ? 'eleven' : m.id;
+        if (m.ts > this.state.providerTs && isProvider(id) && this.isUsable(id)) {
+          this.store.set({ provider: id, providerTs: m.ts });
+          saveJSON(PROVIDER_KEY, { id, ts: m.ts });
+          if (id === 'echo') this.toast(this.tr('Your partner turned on test mode'));
+          else this.toast(this.tr('Model switched to {name}', { name: modelName(id, this.ui) }));
         }
         break;
+      }
       case 'delay': {
         const delays = readDelays(m.delays);
         if (m.ts > this.state.delayTs && delays) {
-          const changed = PROVIDERS.find((p) => delays[p.id] !== this.state.delays[p.id]);
+          const changed = delays.gemini !== this.state.delays.gemini;
           this.applyDelays(delays, m.ts);
-          if (changed) this.toast(this.tr('Your partner set the translation delay: {value}', { value: `${changed.name} · ${delayLabel(delays[changed.id], this.ui)}` }));
+          if (changed) this.toast(this.tr('Your partner set the translation delay: {value}', { value: `Gemini · ${delayLabel(delays.gemini, this.ui)}` }));
         }
         break;
       }
@@ -793,6 +854,223 @@ export class Conversation {
       pcm[i] = Math.sin(2 * Math.PI * f * t) * env * 9000;
     }
     this.player.enqueue(pcm, rate);
+  }
+
+  // ───────────────────────────── Eleven Auto (one phone, hands-free) ─────────────────────────────
+  //
+  // One Eleven Realtime session listens to both people for the whole conversation. The model itself
+  // decides when someone has finished (by meaning or by a pause, as set), then says the translation
+  // out loud in the other language. Nobody taps between turns. The phone's loudspeaker would leak
+  // into the mic, so while a translation plays (and a moment after) the model hears silence.
+
+  async startAuto(): Promise<void> {
+    if (this.autoCtl || this.active) return;
+    if (!this.isUsable('eleven-auto')) {
+      this.toast(this.tr("{provider} isn't set up yet — its API key is missing on the server (see Settings).", { provider: 'Eleven' }), 'error');
+      return;
+    }
+    if (!this.mic.active) {
+      await this.retryMic();
+      if (!this.mic.active) {
+        this.toast(this.state.micError ?? this.tr('Microphone unavailable'), 'error');
+        return;
+      }
+    }
+    this.player.stop();
+    const langs: [Language, Language] = [this.sideLanguage('me'), this.sideLanguage('other')];
+    const live = () => this.autoCtl === ctl;
+    const turnOf = (map: Map<string, string>, id: string) => (live() ? map.get(id) : undefined);
+    const events: AutoEvents = {
+      onState: (st) => {
+        if (!live()) return;
+        if (st === 'hearing') this.autoIdle(ctl);
+        if (st === 'translating') ctl.speechEndAt = performance.now();
+        this.store.set({ auto: st });
+      },
+      onTurn: (itemId) => {
+        if (live()) this.autoTurnFor(ctl, itemId);
+      },
+      onHeard: (itemId, text, final) => {
+        if (!live()) return;
+        const id = this.autoTurnFor(ctl, itemId);
+        this.patchTurn(id, { source: text });
+        if (final || text.length > 15) this.autoSide(ctl, id, text, false);
+      },
+      onReply: (replyId) => {
+        if (!live()) return;
+        const id = ctl.waiting.shift() ?? this.autoNewTurn(ctl);
+        ctl.replies.set(replyId, id);
+      },
+      onTranslation: (replyId, text) => {
+        const id = turnOf(ctl.replies, replyId);
+        if (!id) return;
+        this.patchTurn(id, { translation: text });
+        // Without the speaker's own words, tell who spoke from the translation (the other language).
+        if (!this.findTurn(id)?.source) this.autoSide(ctl, id, text, true);
+      },
+      onAudio: (replyId, pcm, rate) => {
+        const id = turnOf(ctl.replies, replyId);
+        if (!id) return;
+        const now = performance.now();
+        if (!ctl.firstAudio.has(id)) {
+          ctl.firstAudio.set(id, now);
+          this.patchTurn(id, { hasAudio: true });
+        }
+        ctl.mutedUntil = Math.max(ctl.mutedUntil, now + 400);
+        this.remember(id, pcm, rate);
+        this.player.enqueue(pcm, rate);
+      },
+      onReplyDone: (replyId, error) => {
+        const id = turnOf(ctl.replies, replyId);
+        if (!id) return;
+        const first = ctl.firstAudio.get(id);
+        const end = ctl.endAt.get(id);
+        const metrics: TurnMetrics = {};
+        if (first !== undefined && end !== undefined && first >= end) metrics.afterStopMs = first - end;
+        const t = this.findTurn(id);
+        // Noise the model chose not to translate: no turn to show.
+        if (!error && first === undefined && !(t?.source || t?.translation || '').trim()) {
+          this.store.set((s) => ({ turns: s.turns.filter((x) => x.id !== id) }));
+          return;
+        }
+        this.patchTurn(id, { status: error ? 'error' : 'done', error: error ? `Eleven: ${error}` : undefined, metrics });
+      },
+      onError: (message) => {
+        if (live()) this.toast(message, 'error');
+      },
+      onClosed: (reason) => {
+        if (!live()) return;
+        // The session reached its time limit (or dropped): carry on with a new one; if it never really started, give up.
+        const ranMs = performance.now() - ctl.startedAt;
+        this.stopAuto();
+        if (ranMs > 20000) void this.startAuto();
+        else this.toast(this.tr('Eleven connection closed: {reason}', { reason }), 'error');
+      },
+    };
+    const ctl: AutoCtl = {
+      session: new ElevenAuto(this.api, langs, this.state.settings.auto, events),
+      langs,
+      startedAt: performance.now(),
+      unsubscribe: () => undefined,
+      items: new Map(),
+      replies: new Map(),
+      waiting: [],
+      latest: '',
+      lastSide: 'other',
+      speechEndAt: 0,
+      endAt: new Map(),
+      firstAudio: new Map(),
+      mutedUntil: 0,
+    };
+    this.autoCtl = ctl;
+    this.store.set({ auto: 'connecting', mic: 'connecting' });
+    try {
+      await ctl.session.start();
+    } catch (err) {
+      if (!live()) return;
+      this.autoCtl = null;
+      this.store.set({ auto: 'off', mic: 'idle' });
+      this.toast(`Eleven: ${(err as Error).message}`, 'error');
+      return;
+    }
+    if (!live()) {
+      ctl.session.close();
+      return;
+    }
+    ctl.startedAt = performance.now();
+    ctl.unsubscribe = this.mic.onFrames((f) => {
+      const now = performance.now();
+      if (this.player.playing) ctl.mutedUntil = Math.max(ctl.mutedUntil, now + 400);
+      ctl.session.send(now < ctl.mutedUntil ? new Int16Array(f.pcm.length) : f.pcm);
+    });
+    this.store.set({ auto: 'listening', mic: 'live' });
+    this.autoIdle(ctl);
+  }
+
+  /** Stop listening (the translation that is playing finishes). */
+  stopAuto(): void {
+    const ctl = this.autoCtl;
+    if (!ctl) return;
+    this.autoCtl = null;
+    if (this.autoRestart) clearTimeout(this.autoRestart);
+    ctl.unsubscribe();
+    ctl.session.close();
+    if (ctl.idleTimer) clearTimeout(ctl.idleTimer);
+    this.store.set((s) => ({
+      auto: 'off',
+      mic: 'idle',
+      turns: s.turns.map((t) => (t.provider === 'eleven-auto' && (t.status === 'live' || t.status === 'connecting' || t.status === 'finishing') ? { ...t, status: 'done' } : t)),
+    }));
+  }
+
+  /** New languages or settings: start a fresh session with them (after a short pause for more taps). */
+  private restartAuto(): void {
+    if (this.autoRestart) clearTimeout(this.autoRestart);
+    this.autoRestart = setTimeout(() => {
+      if (!this.autoCtl) return;
+      this.stopAuto();
+      void this.startAuto();
+    }, 400);
+  }
+
+  /** It stops by itself after 3 minutes without anyone speaking, so it never runs up a bill unnoticed. */
+  private autoIdle(ctl: AutoCtl): void {
+    if (ctl.idleTimer) clearTimeout(ctl.idleTimer);
+    ctl.idleTimer = setTimeout(() => {
+      if (this.autoCtl !== ctl) return;
+      this.stopAuto();
+      this.toast(this.tr('Eleven Auto stopped after 3 minutes without speech'));
+    }, 180_000);
+  }
+
+  private autoTurnFor(ctl: AutoCtl, itemId: string): string {
+    let id = ctl.items.get(itemId);
+    if (!id) {
+      id = this.autoNewTurn(ctl);
+      ctl.items.set(itemId, id);
+      ctl.waiting.push(id);
+    }
+    return id;
+  }
+
+  /** A new turn; until its words tell who spoke, guess that people take turns. */
+  private autoNewTurn(ctl: AutoCtl): string {
+    const side: SoloSide = ctl.lastSide === 'me' ? 'other' : 'me';
+    const [src, tgt] = side === 'me' ? ctl.langs : [ctl.langs[1], ctl.langs[0]];
+    const turn: Turn = {
+      id: uid(),
+      mine: true,
+      provider: 'eleven-auto',
+      label: 'Eleven Auto',
+      srcLang: src.id,
+      tgtLang: tgt.id,
+      source: '',
+      translation: '',
+      status: 'live',
+      startedAt: Date.now(),
+      side,
+    };
+    this.addTurn(turn);
+    ctl.endAt.set(turn.id, ctl.speechEndAt || performance.now());
+    ctl.latest = turn.id;
+    ctl.lastSide = side;
+    this.store.set({ soloSide: side });
+    return turn.id;
+  }
+
+  /** Who spoke, from their words (or from the translation, which is in the other language). */
+  private autoSide(ctl: AutoCtl, id: string, text: string, isTranslation: boolean): void {
+    const [a, b] = ctl.langs;
+    const which = whichLanguage(text, a.id, b.id);
+    if (which === null) return;
+    let side: SoloSide = which === 0 ? 'me' : 'other';
+    if (isTranslation) side = side === 'me' ? 'other' : 'me';
+    const [src, tgt] = side === 'me' ? [a, b] : [b, a];
+    if (this.findTurn(id)?.side !== side) this.patchTurn(id, { side, srcLang: src.id, tgtLang: tgt.id });
+    if (ctl.latest === id) {
+      ctl.lastSide = side;
+      this.store.set({ soloSide: side });
+    }
   }
 
   // ───────────────────────────── practice partner (AI) ─────────────────────────────
@@ -864,7 +1142,7 @@ export class Conversation {
     const p = s.practice!;
     const source = getLanguage(p.lang);
     const target = getLanguage(s.settings.lang);
-    const provider = s.provider;
+    const provider: ProviderId = s.provider === 'eleven-auto' ? 'eleven' : s.provider;
     const providerName = modelName(provider, this.ui);
     const support = pairSupport(provider, source, target, this.ui);
     const turn: Turn = {
@@ -976,9 +1254,9 @@ export class Conversation {
   // ───────────────────────────── playback ─────────────────────────────
 
   /**
-   * Translated sound for the listener. On two phones it is held for its model's delay (Live: not at
-   * all) so Gemini's bursts play as fluent speech. On one phone it already waited for the speaker
-   * to tap Done, so it plays straight away.
+   * Translated sound for the listener. On two phones Gemini's is held for the chosen delay (Live: not
+   * at all) so its bursts play as fluent speech; Eleven's comes as one reply and plays at once. On
+   * one phone it already waited for the speaker to tap Done, so it plays straight away.
    */
   private playTranslation(turnId: string, provider: ProviderId | undefined, pcm: Int16Array, rate: number): void {
     if (this.solo) {
@@ -987,8 +1265,8 @@ export class Conversation {
     }
     let held = this.smooth.get(turnId);
     if (!held) {
-      const model = delayModel(provider ?? this.state.provider);
-      held = { feed: new SmoothFeed(this.player, this.state.delays[model]), model };
+      const delayed = usesDelay(provider ?? this.state.provider);
+      held = { feed: new SmoothFeed(this.player, delayed ? this.state.delays.gemini : 0), delayed };
       this.smooth.set(turnId, held);
     }
     held.feed.push(pcm, rate);
@@ -1037,6 +1315,10 @@ export class Conversation {
     this.store.set((s) => ({ turns: [...s.turns.slice(-60), turn] }));
   }
 
+  private findTurn(id: string): Turn | undefined {
+    return this.state.turns.find((t) => t.id === id);
+  }
+
   private patchTurn(id: string, patch: Partial<Turn>): void {
     this.store.set((s) => ({ turns: s.turns.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
   }
@@ -1065,16 +1347,16 @@ function isDelay(ms: unknown): ms is Delay {
 }
 
 function isProvider(id: unknown): id is ProviderId {
-  return id === 'gemini' || id === 'palabra' || id === 'echo';
+  return id === 'gemini' || id === 'eleven' || id === 'eleven-auto' || id === 'echo';
 }
 
 /** A delays object from storage or the other phone, if it is a valid one. */
 function readDelays(x: unknown): Delays | null {
   const d = x as Partial<Delays> | null;
-  return d && isDelay(d.gemini) && isDelay(d.palabra) ? { gemini: d.gemini, palabra: d.palabra } : null;
+  return d && isDelay(d.gemini) ? { gemini: d.gemini } : null;
 }
 
-/** "Gemini", "Palabra", or the connection test in the reader's language. */
+/** "Gemini", "Eleven", "Eleven Auto", or the connection test in the reader's language. */
 export function modelName(provider: ProviderId, ui: Ui): string {
   return PROVIDERS.find((p) => p.id === provider)?.name ?? t(ui, 'Connection test (no AI)');
 }

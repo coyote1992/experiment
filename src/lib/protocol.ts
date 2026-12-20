@@ -31,6 +31,8 @@ export interface TurnMetrics {
   firstAudioMs?: number;
   /** Stop pressed → last translated audio, ms. */
   tailMs?: number;
+  /** Eleven: the speaker finished (Done, or the model noticed the end) → first translated audio, ms. */
+  afterStopMs?: number;
   /** Seconds of translated audio produced. */
   audioSec?: number;
 }

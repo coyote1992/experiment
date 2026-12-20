@@ -1,4 +1,4 @@
-// GET /api/config — tells the app which translation models (Gemini, Palabra) are configured on the server.
+// GET /api/config — tells the app which translation models (Gemini, Eleven) are configured on the server.
 // Never returns secrets; only booleans and public model names.
 
 function accessOk(request: Request): boolean {
@@ -26,11 +26,11 @@ export function GET(request: Request): Response {
     access: { required: Boolean(process.env.ACCESS_CODE), ok },
     providers: {
       gemini: Boolean(process.env.GEMINI_API_KEY),
-      palabra: Boolean(process.env.PALABRA_API_KEY || (process.env.PALABRA_CLIENT_ID && process.env.PALABRA_CLIENT_SECRET)),
+      eleven: Boolean(process.env.ELEVENLABS_API_KEY),
     },
     // The AI practice partner writes and speaks its lines with Gemini.
     practice: Boolean(process.env.GEMINI_API_KEY),
-    models: { gemini: process.env.GEMINI_MODEL || 'gemini-4-live-translate', palabra: 'delta2 / standard' },
+    models: { gemini: process.env.GEMINI_MODEL || 'gemini-4-live-translate', eleven: process.env.ELEVEN_REALTIME_MODEL || 'eleven_realtime_v1_max' },
     // Extra ICE servers only when access is granted (they may contain TURN credentials).
     iceServers: ok ? parseIce() : null,
     peer: {

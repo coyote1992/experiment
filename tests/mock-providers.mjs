@@ -1,4 +1,4 @@
-// Local stand-ins for the Gemini and Palabra APIs, implementing the message shapes from their docs.
+// Local stand-ins for the Gemini and ElevenLabs Realtime APIs, implementing the message shapes from their docs.
 // Used only by tests/e2e.mjs to exercise the app's adapters without real API keys.
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -120,51 +120,126 @@ export function startGemini(port) {
   return new Promise((r) => server.listen(port, () => r(server)));
 }
 
-// ─────────────── Palabra (session API + streaming WS) ───────────────
-export function startPalabra(port) {
+// ─────────────── ElevenLabs Realtime (client secrets + OpenAI-Realtime-style WS) ───────────────
+// Tap sessions (create_response off) answer only to commit + response.create. Auto sessions run a
+// simple voice-activity detector on the 24 kHz audio and answer by themselves after a pause, as
+// long as the turn detection asks (semantic eagerness or the silence length).
+const NAMES = { English: 'en', Turkish: 'tr', Hungarian: 'hu', Italian: 'it' };
+const SAYS = { en: 'Hello, where is the station?', tr: 'Merhaba, istasyon nerede?', hu: 'Szia, hol van az állomás?', it: 'Ciao, dov’è la stazione?' };
+
+export function startEleven(port) {
+  const sessions = new Map();
+  let n = 0;
   const server = http.createServer(async (req, res) => {
-    if (req.method === 'POST' && req.url === '/session-storage/v2/sessions') {
+    if (req.method === 'POST' && req.url === '/v1/convai/realtime/client_secrets') {
       const body = JSON.parse((await readBody(req)) || '{}');
-      note(`palabra session auth=${req.headers.authorization} intent=${body.intent} type=${body.connection_type}`);
-      res.writeHead(201, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, data: { id: 'ses_mock', token: 'tok_mock', intent: 's2s', connection_type: 'ws' } }));
+      if (req.headers['xi-api-key'] !== 'mock') {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ detail: { status: 'invalid_api_key', message: 'Invalid API key' } }));
+      }
+      const s = body.session;
+      const td = s.audio.input.turn_detection;
+      const ins = s.instructions;
+      let langs;
+      let mode;
+      const tap = /speaking (\w+) to someone who only understands (\w+)/.exec(ins);
+      const auto = /one speaks (\w+), the other speaks (\w+)/.exec(ins);
+      if (tap) (mode = 'tap'), (langs = [NAMES[tap[1]], NAMES[tap[2]]]);
+      else if (auto) (mode = 'auto'), (langs = [NAMES[auto[1]], NAMES[auto[2]]]);
+      const secret = `ek_mock_${++n}`;
+      sessions.set(secret, { mode, langs, td, voice: s.audio.output.voice ?? 'default' });
+      const turn = td.type === 'server_vad' ? `server_vad/${td.silence_duration_ms}ms/thr=${td.threshold}` : `semantic_vad/${td.eagerness}`;
+      note(`eleven secret mode=${mode} model=${s.model} langs=${langs?.join('>')} voice=${s.audio.output.voice ?? 'default'} hint=${s.audio.input.transcription?.language} turn=${turn}/create=${td.create_response} in=${s.audio.input.format.type}@${s.audio.input.format.rate} expires=${body.expires_after?.seconds}`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ value: secret, expires_at: Math.floor(Date.now() / 1000) + 600, session: s }));
     }
     res.writeHead(404);
     res.end();
   });
-  const wss = new WebSocketServer({ server });
+  const wss = new WebSocketServer({ server, handleProtocols: (protocols) => (protocols.has('realtime') ? 'realtime' : false) });
   wss.on('connection', (ws, req) => {
-    const u = new URL(req.url, 'http://x');
-    note(`palabra ws path=${u.pathname.replace(/streaming-api\/[^/]+/, 'streaming-api/<hash>')} token=${u.searchParams.get('token')}`);
-    let chunks = 0;
-    let seg = 0;
+    const protos = String(req.headers['sec-websocket-protocol'] ?? '').split(',').map((x) => x.trim());
+    const secret = (protos.find((p) => p.startsWith('openai-insecure-api-key.')) ?? '').slice('openai-insecure-api-key.'.length);
+    const sess = sessions.get(secret);
+    note(`eleven ws path=${req.url} protocol=${protos[0]} secret=${sess ? 'ok' : 'unknown'}`);
+    if (!sess) return ws.close(4001, 'invalid client secret');
+    sessions.delete(secret); // single use
+    const send = (o) => ws.readyState === 1 && ws.send(JSON.stringify(o));
+    send({ type: 'session.created', session: { id: `sess_${n}` } });
+    let pending = 0; // samples since the last commit
+    let appends = 0;
+    let item = 0;
+    let turns = 0;
+    let inSpeech = false;
+    let quietMs = 0;
+    let replying = false;
+    const td = sess.td;
+    const waitMs = td.type === 'server_vad' ? td.silence_duration_ms : { high: 300, medium: 600, low: 1200 }[td.eagerness] ?? 600;
+    const reply = (src, tgt, itemId) => {
+      replying = true;
+      const rid = `resp_${++item}`;
+      send({ type: 'response.created', response: { id: rid, status: 'in_progress' } });
+      const text = SAYS[tgt];
+      const words = text.split(' ');
+      setTimeout(() => {
+        words.forEach((w, i) => send({ type: 'response.output_audio_transcript.delta', response_id: rid, item_id: `out_${rid}`, delta: (i ? ' ' : '') + w }));
+        for (let k = 0; k < 4; k++) setTimeout(() => send({ type: 'response.output_audio.delta', response_id: rid, item_id: `out_${rid}`, delta: sine(7200, 24000, 330).toString('base64') }), k * 60);
+        setTimeout(() => {
+          send({ type: 'response.output_audio_transcript.done', response_id: rid, transcript: text });
+          send({ type: 'response.done', response: { id: rid, status: 'completed' } });
+          replying = false;
+          note(`eleven reply ${src}>${tgt} for ${itemId}`);
+        }, 300);
+      }, 300);
+    };
+    const commit = (src) => {
+      const id = `item_${++item}`;
+      send({ type: 'input_audio_buffer.committed', item_id: id });
+      send({ type: 'conversation.item.input_audio_transcription.completed', item_id: id, transcript: SAYS[src] });
+      return id;
+    };
     ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString());
-      if (msg.message_type === 'set_task') {
-        const t = msg.data.pipeline.translations[0];
-        note(`palabra set_task src=${msg.data.pipeline.transcription.source_language} tgt=${t.target_language} model=${t.translation_model ?? 'standard'} in=${msg.data.input_stream.source.format}@${msg.data.input_stream.source.sample_rate} voice=${t.speech_generation?.voice_timbre_detection?.enabled ? 'timbre' : t.speech_generation?.voice_id}`);
-        // data delivered as a JSON string, like some real server messages
-        ws.send(JSON.stringify({ message_type: 'task_status', data: JSON.stringify({ command: 'set_task', event: 'started', task_status: 'running' }) }));
-      } else if (msg.message_type === 'input_audio_data') {
-        chunks++;
-        const bytes = Buffer.from(msg.data.data, 'base64').length;
-        if (chunks === 1) note(`palabra first chunk ${bytes} bytes`);
-        if (chunks % 3 === 0) {
-          seg++;
-          const id = `tr_${seg}`;
-          ws.send(JSON.stringify({ message_type: 'partial_transcription', data: { transcription: { transcription_id: id, language: 'hu', text: 'Szia' } } }));
-          ws.send(JSON.stringify({ message_type: 'validated_transcription', data: { transcription: { transcription_id: id, language: 'hu', text: 'Szia, hogy vagy?' } } }));
-          ws.send(JSON.stringify({ message_type: 'translated_transcription', data: { transcription: { transcription_id: id, language: 'en', text: 'Hi, how are you?' } } }));
-          ws.send(JSON.stringify({ message_type: 'output_audio_data', data: { transcription_id: id, language: 'en', last_chunk: true, data: sine(7200, 24000, 300).toString('base64') } }));
+      if (msg.type === 'input_audio_buffer.append') {
+        const pcm = Buffer.from(msg.audio, 'base64');
+        const samples = pcm.length / 2;
+        if (++appends === 1) note(`eleven first append ${samples} samples`);
+        pending += samples;
+        if (sess.mode !== 'auto') return;
+        let peak = 0;
+        for (let i = 0; i < samples; i++) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i * 2)));
+        const ms = (samples / 24000) * 1000;
+        if (peak > 1500) {
+          if (!inSpeech) send({ type: 'input_audio_buffer.speech_started', audio_start_ms: 0 });
+          inSpeech = true;
+          quietMs = 0;
+        } else if (inSpeech) {
+          quietMs += ms;
+          if (quietMs >= waitMs && !replying) {
+            inSpeech = false;
+            send({ type: 'input_audio_buffer.speech_stopped', audio_end_ms: 0 });
+            // People take turns: even turns are the first language, odd ones the second.
+            const [a, b] = turns++ % 2 === 0 ? sess.langs : [sess.langs[1], sess.langs[0]];
+            const id = commit(a);
+            pending = 0;
+            note(`eleven auto turn ${turns} heard=${a} after ${Math.round(quietMs)} ms quiet`);
+            if (td.create_response !== false) reply(a, b, id);
+          }
         }
-      } else if (msg.message_type === 'end_task') {
-        note(`palabra end_task after ${chunks} chunks force=${msg.data?.force}`);
-        setTimeout(() => {
-          ws.send(JSON.stringify({ message_type: 'end_of_stream', data: {} }));
-          ws.close(1000, 'bye');
-        }, 300);
+      } else if (msg.type === 'input_audio_buffer.commit') {
+        if (pending === 0) {
+          send({ type: 'error', error: { type: 'invalid_request_error', code: 'input_audio_buffer_commit_empty', message: 'buffer too small' } });
+          return;
+        }
+        note(`eleven commit after ${(pending / 24000).toFixed(1)} s of audio`);
+        pending = 0;
+        commit(sess.langs[0]);
+      } else if (msg.type === 'response.create') {
+        note('eleven response.create');
+        reply(sess.langs[0], sess.langs[1], `item_${item}`);
       }
     });
+    ws.on('close', () => note(`eleven ws closed after ${appends} appends`));
   });
   return new Promise((r) => server.listen(port, () => r(server)));
 }

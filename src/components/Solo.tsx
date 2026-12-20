@@ -11,8 +11,14 @@ const SIDES: SoloSide[] = ['me', 'other'];
 
 const intro = (ui: Ui) =>
   t(ui, 'Put the phone between you. Tap Talk, speak, then tap again: the phone says it out loud in the other language and writes it here. Then it is the other person’s turn.');
+const autoIntro = (ui: Ui) =>
+  t(ui, 'Put the phone between you and tap Start. Then just talk, one at a time: when one of you finishes, the phone says it in the other language. Nobody needs to tap.');
 
-/** One phone shared by two people: captions, a switch for who speaks, and one Talk button. */
+/**
+ * One phone shared by two people: captions, a switch for who speaks, and one Talk button. With
+ * Eleven Auto the button starts and stops the whole conversation instead, and the switch shows
+ * who the model heard last.
+ */
 export function Solo({ conv }: { conv: Conversation }) {
   const s = useStore(conv.store);
   const [sheet, setSheet] = useState<null | 'settings' | 'langs'>(null);
@@ -25,7 +31,16 @@ export function Solo({ conv }: { conv: Conversation }) {
   // The line above the Talk button speaks to whoever's turn it is, in their language.
   const speakerUi = uiFor(speaker.id);
   const support = pairSupport(s.provider, speaker, listener, speakerUi);
+  const auto = s.provider === 'eleven-auto';
   const busy = s.mic !== 'idle';
+  let status: string | undefined;
+  if (auto && s.auto !== 'off') {
+    if (s.auto === 'connecting') status = T('Connecting…');
+    else if (s.auto === 'hearing') status = T('Hearing {lang}…', { lang: langName(speaker, ui) });
+    else if (s.auto === 'translating') status = T('Translating…');
+    else if (s.playing) status = T('Speaking the translation…');
+    else status = T('Listening — just talk');
+  }
   const turns = s.turns.filter((x) => x.side);
   const intros = [...new Set([uiFor(langs.me.id), uiFor(langs.other.id)])];
   const levelRef = useVoiceLevel(conv);
@@ -39,7 +54,7 @@ export function Solo({ conv }: { conv: Conversation }) {
           <Icon name="swap" size={16} />
           <b className="other">{langs.other.id.toUpperCase()}</b>
         </button>
-        <TopControls conv={conv} ui={ui} delay={false} />
+        <TopControls conv={conv} ui={ui} solo />
       </header>
 
       <Captions conv={conv} ui={ui} turns={turns} perspective="solo">
@@ -50,7 +65,7 @@ export function Solo({ conv }: { conv: Conversation }) {
           </p>
           {intros.map((u) => (
             <p key={u} className="stage-hint sm" lang={u}>
-              {intro(u)}
+              {(auto ? autoIntro : intro)(u)}
             </p>
           ))}
         </div>
@@ -59,10 +74,13 @@ export function Solo({ conv }: { conv: Conversation }) {
       <Dock
         conv={conv}
         ui={ui}
-        hintUi={speakerUi}
+        // Eleven Auto: nobody owns the button (the model picks the speaker), so it stays in the phone's language.
+        hintUi={auto ? ui : speakerUi}
         tone={side}
         notes={support.notes}
-        idleLabel={t(speakerUi, 'Tap Talk and speak {lang}', { lang: langName(speaker, speakerUi) })}
+        auto={auto}
+        status={status}
+        idleLabel={auto ? T('Tap Start, then just talk') : t(speakerUi, 'Tap Talk and speak {lang}', { lang: langName(speaker, speakerUi) })}
         left={
           <div className="who-toggle" role="radiogroup" aria-label={T('Who is speaking?')}>
             {SIDES.map((sd) => (
@@ -73,7 +91,8 @@ export function Solo({ conv }: { conv: Conversation }) {
                 aria-checked={side === sd}
                 aria-label={langs[sd].native}
                 className={`who-btn ${sd} ${side === sd ? 'on' : ''}`}
-                disabled={busy}
+                disabled={busy || auto}
+                title={auto ? T('Eleven Auto works out who is speaking') : undefined}
                 onClick={() => conv.setSoloSide(sd)}
               >
                 {langs[sd].id.toUpperCase()}

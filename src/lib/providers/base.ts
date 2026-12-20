@@ -147,9 +147,9 @@ export function parseWsData(data: unknown): unknown {
   return null;
 }
 
-export function openSocket(url: string, timeoutMs = 10000): Promise<WebSocket> {
+export function openSocket(url: string, timeoutMs = 10000, protocols?: string[]): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
+    const ws = protocols ? new WebSocket(url, protocols) : new WebSocket(url);
     ws.binaryType = 'arraybuffer';
     const timer = setTimeout(() => {
       ws.close();

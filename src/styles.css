@@ -583,14 +583,17 @@ p {
   gap: 6px;
 }
 .model-seg button,
-.delay-seg button {
+.delay-seg button,
+.turn-seg button {
   padding: 0 11px;
 }
-.delay-seg button {
+.delay-seg button,
+.turn-seg button {
   font-variant-numeric: tabular-nums;
 }
 .model-seg button.on,
-.delay-seg button.on {
+.delay-seg button.on,
+.turn-seg button.on {
   background: var(--raised);
   color: var(--text);
 }

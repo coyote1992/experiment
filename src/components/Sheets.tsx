@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { delayLabel, modelName, type Conversation } from '../lib/conversation';
+import { delayLabel, type Conversation } from '../lib/conversation';
 import { useStore } from '../lib/store';
-import { delayModel, DELAYS, getLanguage, PROVIDERS, type VoiceChoice } from '../lib/languages';
+import { DELAYS, EAGERNESS, EAGERNESS_HINTS, EAGERNESS_LABELS, getLanguage, PROVIDERS, SENSITIVITIES, SILENCES, type KeyId, type VoiceChoice } from '../lib/languages';
 import { Icon, LangPicker, QR, Segmented, Sheet, Toggle } from './ui';
 import { langName, langTitle, linkLabels, t, type Ui } from '../lib/i18n';
 
@@ -171,7 +171,7 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
             />
           </div>
         ))}
-        <small className="field-note">{T('How each person sounds in the other language, with both models and on both phones. "Like the speaker": Gemini copies the real voice, Palabra picks a matching higher or lower voice.')}</small>
+        <small className="field-note">{T('How each person sounds in the other language, with every model and on both phones. "Like the speaker": Gemini copies the real voice; Eleven, which can\'t, uses its default voice.')}</small>
       </section>
 
       <section className="group">
@@ -183,41 +183,49 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
             ariaLabel={T('Translation model')}
             value={s.provider}
             options={[
-              ...PROVIDERS.map((p) => ({ value: p.id, label: p.name, dot: !conv.isUsable(p.id), disabled: !conv.isUsable(p.id) })),
+              ...PROVIDERS.filter((p) => solo || !p.solo).map((p) => ({ value: p.id, label: p.name, dot: !conv.isUsable(p.id), disabled: !conv.isUsable(p.id) })),
               ...(s.provider === 'echo' ? [{ value: 'echo' as const, label: T('Test') }] : []),
             ]}
             onChange={(v) => conv.setProvider(v)}
           />
-          <small>{T('Both use their newest model. Palabra: Delta2 when both languages are among EN, DE, ES, FR, IT, NL, PT, RU (so English ↔ Italian), its standard model otherwise (Turkish, Hungarian).')}</small>
+          <small>
+            {T(
+              solo
+                ? 'Gemini (Gemini 4 Live Translate) translates while you speak. Eleven (Eleven Realtime Max) waits for Done, then says the whole turn at once. Eleven Auto needs no tapping: it decides itself when each of you has finished.'
+                : 'Gemini (Gemini 4 Live Translate) translates while you speak. Eleven (Eleven Realtime Max) waits for Done, then says the whole turn at once.',
+            )}
+          </small>
         </div>
         {solo ? (
-          <small className="field-note">{T('On one phone the translation plays as soon as the speaker taps Done.')}</small>
+          s.provider === 'eleven-auto' ? null : <small className="field-note">{T('On one phone the translation plays as soon as the speaker taps Done.')}</small>
         ) : (
           <div className="field">
-            <label>{T('Translation delay · {model}', { model: modelName(s.provider === 'echo' ? 'gemini' : s.provider, ui) })}</label>
-            <Segmented size="sm" ariaLabel={T('Translation delay')} value={s.delays[delayModel(s.provider)]} options={DELAYS.map((ms) => ({ value: ms, label: delayLabel(ms, ui) }))} onChange={(ms) => conv.setDelay(ms)} />
+            <label>{T('Translation delay · {model}', { model: 'Gemini' })}</label>
+            <Segmented size="sm" ariaLabel={T('Translation delay')} value={s.delays.gemini} options={DELAYS.map((ms) => ({ value: ms, label: delayLabel(ms, ui) }))} onChange={(ms) => conv.setDelay(ms)} />
             <small>
-              {T('Live plays the translation the moment it arrives: fastest, but Gemini speaks in bursts. 2 s and 4 s wait until that much is ready (or that long has passed), so it flows in whole phrases. The model itself needs about 1.5 s on top. Each model keeps its own delay (Gemini starts at 2 s, Palabra at Live); both phones use the same.')}
+              {T('Live plays the translation the moment it arrives: fastest, but Gemini speaks in bursts. 2 s and 4 s wait until that much is ready (or that long has passed), so it flows in whole phrases. Gemini itself needs about 1.5 s on top. Both phones use the same. Eleven speaks each turn in one go, so it plays at once.')}
             </small>
           </div>
         )}
         <div className="providers">
-          {PROVIDERS.map((p) => {
-            const ok = !cfg || cfg.providers[p.id];
+          {(['gemini', 'eleven'] as KeyId[]).map((k) => {
+            const ok = !cfg || cfg.providers[k];
             return (
-              <div key={p.id} className="provider-row">
+              <div key={k} className="provider-row">
                 <span className={`pill ${ok ? 'ok' : 'missing'}`}>{T(ok ? 'ready' : 'no key')}</span>
                 <span>
-                  <b>{p.name}</b> · {p.id === 'gemini' ? (cfg?.models.gemini ?? 'gemini-4-live-translate') : 'Delta2 / standard'}
+                  <b>{k === 'gemini' ? 'Gemini' : 'Eleven'}</b> · {k === 'gemini' ? (cfg?.models.gemini ?? 'gemini-4-live-translate') : (cfg?.models.eleven ?? 'eleven_realtime_v1_max')}
                 </span>
               </div>
             );
           })}
-          {cfg && !(cfg.providers.gemini && cfg.providers.palabra) ? (
-            <small>{T('To add a key: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, PALABRA_API_KEY), then redeploy.')}</small>
+          {cfg && !(cfg.providers.gemini && cfg.providers.eleven) ? (
+            <small>{T('To add a key: Vercel → Project → Settings → Environment Variables (GEMINI_API_KEY, ELEVENLABS_API_KEY), then redeploy.')}</small>
           ) : null}
         </div>
       </section>
+
+      {solo && conv.isUsable('eleven-auto') ? <AutoSettingsGroup conv={conv} ui={ui} /> : null}
 
       <section className="group">
         <h3>{T('Connection')}</h3>
@@ -250,5 +258,87 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
         <small>{T(solo ? 'Test mode plays your voice back untranslated — handy to check the sound without using credits.' : 'Test mode sends your voice untranslated to the other phone — handy to check headphones and the link without using credits.')}</small>
       </section>
     </Sheet>
+  );
+}
+
+/** Eleven Auto (one phone, hands-free): how it decides that someone has finished, and its voice. */
+function AutoSettingsGroup({ conv, ui }: { conv: Conversation; ui: Ui }) {
+  const s = useStore(conv.store);
+  const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
+  const a = s.settings.auto;
+  const me = getLanguage(s.settings.lang);
+  const other = getLanguage(s.settings.practiceLang);
+  return (
+    <section className="group auto-group">
+      <h3>{T('Eleven Auto')}</h3>
+      <div className="field">
+        <label>{T('When a turn ends')}</label>
+        <Segmented
+          size="sm"
+          ariaLabel={T('When a turn ends')}
+          value={a.detect}
+          options={[
+            { value: 'semantic', label: T('By meaning') },
+            { value: 'silence', label: T('By a pause') },
+          ]}
+          onChange={(detect) => conv.setAuto({ detect })}
+        />
+        <small>{T(a.detect === 'semantic' ? 'The model judges from what was said whether the person has finished.' : 'A pause of a set length ends the turn, whatever was said.')}</small>
+      </div>
+      {a.detect === 'semantic' ? (
+        <div className="field">
+          <label>{T('Patience')}</label>
+          <Segmented size="sm" ariaLabel={T('Patience')} value={a.eagerness} options={EAGERNESS.map((e) => ({ value: e, label: T(EAGERNESS_LABELS[e]) }))} onChange={(eagerness) => conv.setAuto({ eagerness })} />
+          <small>{T(EAGERNESS_HINTS[a.eagerness])}</small>
+        </div>
+      ) : (
+        <>
+          <div className="field">
+            <label>{T('Pause that ends a turn')}</label>
+            <Segmented size="sm" ariaLabel={T('Pause that ends a turn')} value={a.silenceMs} options={SILENCES.map((ms) => ({ value: ms, label: T('{n} s', { n: String(ms / 1000) }) }))} onChange={(silenceMs) => conv.setAuto({ silenceMs })} />
+          </div>
+          <div className="field">
+            <label>{T('Microphone sensitivity')}</label>
+            <Segmented
+              size="sm"
+              ariaLabel={T('Microphone sensitivity')}
+              value={a.sensitivity}
+              options={SENSITIVITIES.map((x) => ({ value: x, label: T(x === 'low' ? 'Low' : x === 'high' ? 'High' : 'Normal') }))}
+              onChange={(sensitivity) => conv.setAuto({ sensitivity })}
+            />
+            <small>{T('Low: only clear speech close to the phone counts (for noisy places). High: quiet voices count too.')}</small>
+          </div>
+        </>
+      )}
+      <div className="field">
+        <label>{T('Voice')}</label>
+        <Segmented
+          size="sm"
+          ariaLabel={T('Voice')}
+          value={a.voice}
+          options={[
+            { value: 'female', label: T('Female') },
+            { value: 'male', label: T('Male') },
+          ]}
+          onChange={(voice) => conv.setAuto({ voice })}
+        />
+        <small>{T('One voice speaks both directions in this mode.')}</small>
+      </div>
+      <div className="field">
+        <label>{T('Speech recognition tuned to')}</label>
+        <Segmented
+          size="sm"
+          ariaLabel={T('Speech recognition tuned to')}
+          value={a.hint}
+          options={[
+            { value: 'me', label: langTitle(me, ui) },
+            { value: 'other', label: langTitle(other, ui) },
+          ]}
+          onChange={(hint) => conv.setAuto({ hint })}
+        />
+        <small>{T('Eleven takes one language hint per conversation. Try the other one if it often mishears that side.')}</small>
+      </div>
+      <small className="field-note">{T('Changes apply at once (it reconnects). It stops by itself after 3 minutes without speech.')}</small>
+    </section>
   );
 }

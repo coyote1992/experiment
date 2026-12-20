@@ -1,7 +1,7 @@
 import type { ProviderId } from '../languages';
 import { TranslationSession, type SessionEvents, type SessionOptions } from './base';
 import { GeminiSession } from './gemini';
-import { PalabraSession } from './palabra';
+import { ElevenSession } from './eleven';
 import { resampleInt16 } from '../util';
 
 /** "Connection test" provider: no AI — sends your own voice to the other phone, slightly delayed. */
@@ -45,8 +45,9 @@ export function createSession(provider: ProviderId, opts: SessionOptions, events
   switch (provider) {
     case 'gemini':
       return new GeminiSession(opts, events);
-    case 'palabra':
-      return new PalabraSession(opts, events);
+    case 'eleven':
+    case 'eleven-auto': // two phones and the practice partner take turns: tap mode
+      return new ElevenSession(opts, events);
     default:
       return new EchoSession(opts, events);
   }

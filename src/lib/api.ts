@@ -1,7 +1,7 @@
 export interface ServerConfig {
   access: { required: boolean; ok: boolean };
-  providers: { gemini: boolean; palabra: boolean };
-  models: { gemini: string; palabra: string };
+  providers: { gemini: boolean; eleven: boolean };
+  models: { gemini: string; eleven: string };
   iceServers: RTCIceServer[] | null;
   peer: { host: string | null; port: number | null; path: string | null; key: string | null };
   /** The AI practice partner is available (needs the Gemini key). */

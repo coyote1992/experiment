@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { delayLabel, practiceName, type Conversation, type Scenario, type SoloSide, type Turn } from '../lib/conversation';
 import { useStore } from '../lib/store';
-import { delayModel, DELAYS, getLanguage, pairSupport, PROVIDERS, type Delay, type ProviderId } from '../lib/languages';
+import { DELAYS, EAGERNESS, EAGERNESS_HINTS, EAGERNESS_LABELS, getLanguage, pairSupport, PROVIDERS, SILENCES, usesDelay, type Delay, type ProviderId } from '../lib/languages';
 import { formatSeconds } from '../lib/util';
 import { langName, langTitle, linkLabels, t, uiFor, type Ui } from '../lib/i18n';
 import { Bars, Icon, QR, Segmented } from './ui';
@@ -94,7 +94,7 @@ export function Live({ conv }: { conv: Conversation }) {
             </button>
           ) : null}
         </div>
-        <TopControls conv={conv} ui={ui} delay />
+        <TopControls conv={conv} ui={ui} solo={false} />
       </header>
 
       <Captions conv={conv} ui={ui} turns={s.turns} perspective="two">
@@ -180,43 +180,74 @@ const DELAY_HINTS: Record<Delay, string> = {
 };
 
 /**
- * Top right: the model switch (Gemini · Palabra, both on their newest model), and under it, on two
- * phones, that model's delay (Live · 2 s · 4 s). On one phone the translation plays when the
- * speaker taps Done, so there is no delay switch.
+ * Top right: the model switch (Gemini · Eleven, and on one phone Eleven Auto), and under it the
+ * setting that matters for that model: on two phones Gemini's delay (Live · 2 s · 4 s); with Eleven
+ * Auto how it decides that someone has finished (Eager · Normal · Patient, or the pause length).
+ * Eleven (tap) speaks as soon as you tap Done, so it has nothing to set here.
  */
-export function TopControls({ conv, ui, delay }: { conv: Conversation; ui: Ui; delay: boolean }) {
+export function TopControls({ conv, ui, solo }: { conv: Conversation; ui: Ui; solo: boolean }) {
   const s = useStore(conv.store);
   const T = (en: string, vars?: Record<string, string>) => t(ui, en, vars);
-  const options = providerOptionsFor(conv, s.provider, T);
+  const options = providerOptionsFor(conv, s.provider, T, solo);
+  const auto = s.settings.auto;
+  let second: ReactNode = null;
+  if (!solo && usesDelay(s.provider)) {
+    second = (
+      <Segmented
+        size="sm"
+        className="delay-seg"
+        ariaLabel={T('Translation delay')}
+        value={s.delays.gemini}
+        options={DELAYS.map((ms) => ({ value: ms, label: delayLabel(ms, ui), title: T(DELAY_HINTS[ms]) }))}
+        onChange={(ms) => conv.setDelay(ms)}
+      />
+    );
+  } else if (solo && s.provider === 'eleven-auto') {
+    second =
+      auto.detect === 'silence' ? (
+        <Segmented
+          size="sm"
+          className="turn-seg"
+          ariaLabel={T('Pause that ends a turn')}
+          value={auto.silenceMs}
+          options={SILENCES.map((ms) => ({ value: ms, label: T('{n} s', { n: String(ms / 1000) }), title: T('A pause this long ends the turn') }))}
+          onChange={(ms) => conv.setAuto({ silenceMs: ms })}
+        />
+      ) : (
+        <Segmented
+          size="sm"
+          className="turn-seg"
+          ariaLabel={T('When a turn ends')}
+          value={auto.eagerness}
+          options={EAGERNESS.map((e) => ({ value: e, label: T(EAGERNESS_LABELS[e]), title: T(EAGERNESS_HINTS[e]) }))}
+          onChange={(e) => conv.setAuto({ eagerness: e })}
+        />
+      );
+  }
   return (
     <div className="top-controls">
       {options.length > 1 ? <Segmented size="sm" className="model-seg" ariaLabel={T('Translation model')} value={s.provider} options={options} onChange={(v) => conv.setProvider(v)} /> : null}
-      {delay ? (
-        <Segmented
-          size="sm"
-          className="delay-seg"
-          ariaLabel={T('Translation delay')}
-          value={s.delays[delayModel(s.provider)]}
-          options={DELAYS.map((ms) => ({ value: ms, label: delayLabel(ms, ui), title: T(DELAY_HINTS[ms]) }))}
-          onChange={(ms) => conv.setDelay(ms)}
-        />
-      ) : null}
+      {second}
     </div>
   );
 }
 
 /**
  * The model switch's options. A model without an API key on the server is left out until one is
- * added (if neither has a key, both are shown, flagged). While test mode is on it is a third option.
+ * added (if none has a key, all are shown, flagged). Eleven Auto only on one phone. While test
+ * mode is on it is an extra option.
  */
-export function providerOptionsFor(conv: Conversation, current: ProviderId, T: (en: string, vars?: Record<string, string>) => string) {
-  const anyUsable = PROVIDERS.some((p) => conv.isUsable(p.id));
-  const options: { value: ProviderId; label: string; dot: boolean; title: string }[] = PROVIDERS.filter((p) => !anyUsable || conv.isUsable(p.id) || p.id === current).map((p) => ({
-    value: p.id,
-    label: p.name,
-    dot: !conv.isUsable(p.id),
-    title: conv.isUsable(p.id) ? p.model : T('{model} — API key not set yet', { model: p.model }),
-  }));
+export function providerOptionsFor(conv: Conversation, current: ProviderId, T: (en: string, vars?: Record<string, string>) => string, solo: boolean) {
+  const offered = PROVIDERS.filter((p) => solo || !p.solo);
+  const anyUsable = offered.some((p) => conv.isUsable(p.id));
+  const options: { value: ProviderId; label: string; dot: boolean; title: string }[] = offered
+    .filter((p) => !anyUsable || conv.isUsable(p.id) || p.id === current)
+    .map((p) => ({
+      value: p.id,
+      label: p.name,
+      dot: !conv.isUsable(p.id),
+      title: conv.isUsable(p.id) ? p.model : T('{model} — API key not set yet', { model: p.model }),
+    }));
   if (current === 'echo') options.push({ value: 'echo', label: T('Test'), dot: false, title: T('Connection test (no AI)') });
   return options;
 }
@@ -298,8 +329,14 @@ function Caption({ turn, conv, ui, perspective, now }: { turn: Turn; conv: Conve
       {turn.error ? <p className="cap-error">{turn.error}</p> : null}
       <footer className="cap-meta">
         <span>{T(turn.label)}</span>
-        {turn.metrics?.firstAudioMs !== undefined ? <span title={T('From when you started speaking to the first translated sound')}>{T('first sound {s}', { s: formatSeconds(turn.metrics.firstAudioMs) })}</span> : null}
-        {turn.metrics?.tailMs ? <span title={T('From pressing stop to the last translated sound')}>{T('tail {s}', { s: formatSeconds(turn.metrics.tailMs) })}</span> : null}
+        {turn.metrics?.afterStopMs !== undefined ? (
+          <span title={T('From the end of the turn (Done, or when the model decided you had finished) to the first translated sound')}>{T('speaks {s} after the end', { s: formatSeconds(turn.metrics.afterStopMs) })}</span>
+        ) : (
+          <>
+            {turn.metrics?.firstAudioMs !== undefined ? <span title={T('From when you started speaking to the first translated sound')}>{T('first sound {s}', { s: formatSeconds(turn.metrics.firstAudioMs) })}</span> : null}
+            {turn.metrics?.tailMs ? <span title={T('From pressing stop to the last translated sound')}>{T('tail {s}', { s: formatSeconds(turn.metrics.tailMs) })}</span> : null}
+          </>
+        )}
         {turn.hasAudio && conv.canReplay(turn.id) && !live ? (
           <button type="button" className="mini-btn" onClick={() => conv.replayTurn(turn.id)} aria-label={T('Replay translation')}>
             <Icon name="replay" size={14} /> {T('replay')}
@@ -314,12 +351,13 @@ function Caption({ turn, conv, ui, perspective, now }: { turn: Turn; conv: Conve
  * The floating control bar: a line saying what is happening, then [left] [Talk] [right].
  * `idleLabel`/`tone`: what the line says while nobody talks, and whose colour the Talk button takes.
  */
-export function Dock(props: { conv: Conversation; ui: Ui; notes?: string[]; idleLabel?: string; tone?: SoloSide; left: ReactNode; right: ReactNode; hintUi?: Ui }) {
+export function Dock(props: { conv: Conversation; ui: Ui; notes?: string[]; idleLabel?: string; status?: string; auto?: boolean; tone?: SoloSide; left: ReactNode; right: ReactNode; hintUi?: Ui }) {
   const { conv } = props;
   const s = useStore(conv.store);
   const T = (en: string) => t(props.hintUi ?? props.ui, en);
   let label: string;
   if (s.micError && !conv.mic.active) label = T('Microphone blocked — tap to try again');
+  else if (props.status) label = props.status;
   else if (s.mic === 'connecting') label = T('Connecting… you can already talk');
   else if (s.mic === 'live') label = T('Listening — tap when you finish');
   else if (s.mic === 'finishing') label = T('Finishing the translation…');
@@ -332,7 +370,7 @@ export function Dock(props: { conv: Conversation; ui: Ui; notes?: string[]; idle
       </p>
       <div className="bar">
         {props.left}
-        <MicButton conv={conv} ui={props.hintUi ?? props.ui} tone={props.tone ?? 'me'} />
+        <MicButton conv={conv} ui={props.hintUi ?? props.ui} tone={props.tone ?? 'me'} auto={props.auto} />
         {props.right}
       </div>
     </footer>
@@ -340,27 +378,27 @@ export function Dock(props: { conv: Conversation; ui: Ui; notes?: string[]; idle
 }
 
 /** The Talk button: tap to start and tap again to stop, or hold it while talking. */
-export function MicButton({ conv, ui, tone }: { conv: Conversation; ui: Ui; tone: SoloSide }) {
+export function MicButton({ conv, ui, tone, auto }: { conv: Conversation; ui: Ui; tone: SoloSide; auto?: boolean }) {
   const T = (en: string) => t(ui, en);
   const s = useStore(conv.store);
   const busy = s.mic !== 'idle';
   const blocked = Boolean(s.micError && !conv.mic.active);
-  const cls = ['mic', s.mic, blocked ? 'blocked' : '', `tone-${tone}`].join(' ');
+  const cls = ['mic', s.mic, blocked ? 'blocked' : '', `tone-${tone}`, auto ? 'auto' : ''].join(' ');
   let face: ReactNode;
   if (blocked) face = (
     <>
       <Icon name="micOff" size={22} /> {T('Retry')}
     </>
   );
-  else if (s.mic === 'finishing') face = <span className="spinner" aria-hidden />;
+  else if (s.mic === 'finishing' || (auto && s.mic === 'connecting')) face = <span className="spinner" aria-hidden />;
   else if (busy) face = (
     <>
-      <Bars /> {T('Done')}
+      <Bars /> {T(auto ? 'Stop' : 'Done')}
     </>
   );
   else face = (
     <>
-      <Icon name="mic" size={22} /> {T('Talk')}
+      <Icon name="mic" size={22} /> {T(auto ? 'Start' : 'Talk')}
     </>
   );
 
@@ -368,7 +406,7 @@ export function MicButton({ conv, ui, tone }: { conv: Conversation; ui: Ui; tone
     <button
       type="button"
       className={cls}
-      aria-label={T(busy ? 'Stop talking' : 'Start talking')}
+      aria-label={T(auto ? (busy ? 'Stop listening' : 'Start listening') : busy ? 'Stop talking' : 'Start talking')}
       aria-pressed={busy}
       onPointerDown={(e) => {
         e.preventDefault();

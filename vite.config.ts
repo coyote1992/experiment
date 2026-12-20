@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import type { IncomingMessage, Server } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 
 // Local development: serve /api/* from the same files Vercel deploys as Functions.
 function devApi(): Plugin {
@@ -19,7 +19,7 @@ function devApi(): Plugin {
       server.middlewares.use(async (req, res, next) => {
         const url = req.url || '';
         const m = url.match(/^\/api\/([a-z0-9-]+)(?:\?.*)?$/);
-        if (!m || m[1] === 'qwen') return next();
+        if (!m) return next();
         try {
           const mod = await server.ssrLoadModule(`/api/${m[1]}.ts`);
           const handler = mod[req.method || 'GET'];
@@ -42,11 +42,6 @@ function devApi(): Plugin {
         } catch (err) {
           next(err);
         }
-      });
-      server.httpServer?.on('upgrade', async (req, socket, head) => {
-        if (!req.url?.startsWith('/api/qwen')) return;
-        const mod = await server.ssrLoadModule('/api/qwen.ts');
-        (mod.default as Server).emit('upgrade', req, socket, head);
       });
     },
   };

@@ -104,7 +104,7 @@ async function translate(key: string, text: string, from: string, to: string, co
 export async function POST(request: Request): Promise<Response> {
   const denied = accessDenied(request);
   if (denied) return denied;
-  const deeplKey = process.env.DEEPL_API_KEY;
+  const deeplKey = process.env.DEEPL_API_KEY || process.env.DEEPLY_API_KEY; // see api/config.ts
   const elevenKey = process.env.ELEVENLABS_API_KEY;
   if (!deeplKey || !elevenKey) {
     const missing = [!deeplKey && 'DEEPL_API_KEY', !elevenKey && 'ELEVENLABS_API_KEY'].filter(Boolean).join(' and ');

@@ -28,7 +28,8 @@ export function GET(request: Request): Response {
       gemini: Boolean(process.env.GEMINI_API_KEY),
       eleven: Boolean(process.env.ELEVENLABS_API_KEY),
       // The DeepL model also needs ELEVENLABS_API_KEY (Eleven's speech recognition and voice).
-      deepl: Boolean(process.env.DEEPL_API_KEY),
+      // DEEPLY_API_KEY: the name the key was first saved under in Vercel (sensitive variables cannot be renamed)
+      deepl: Boolean(process.env.DEEPL_API_KEY || process.env.DEEPLY_API_KEY),
     },
     // The AI practice partner writes and speaks its lines with Gemini.
     practice: Boolean(process.env.GEMINI_API_KEY),

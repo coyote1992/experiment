@@ -265,12 +265,13 @@ try {
     const eStart = log.length;
     const el = await runTurn('Hello, where is the station?', { name: 'eleven', maxFinishMs: 4000 });
     const eLog = log.slice(eStart).join('\n');
+    check('Eleven: voice tags such as [neutral] are left out of the captions on both phones', el.turnB.translation === 'Hello, where is the station?' && el.turnA.translation === 'Hello, where is the station?', `A "${el.turnA.translation}" / B "${el.turnB.translation}"`);
     check('Eleven: the turn is labelled Eleven Realtime Max on both phones', el.turnB.label === 'Eleven Realtime Max' && el.turnA.label === 'Eleven Realtime Max', `${el.turnA.label} / ${el.turnB.label}`);
     check('Eleven: the listener plays it as soon as it arrives', el.playDelay !== null && el.playDelay < 500, `first sound played ${el.playDelay} ms after it arrived`);
     check('Eleven: the time from Done to the first translated sound is measured', typeof el.turnA.metrics?.afterStopMs === 'number' && el.turnA.metrics.afterStopMs < 2500, JSON.stringify(el.turnA.metrics));
     check(
-      'Eleven: a one-time key for Realtime Max, Hungarian → English, male voice (brian), manual turns (only Done ends the turn)',
-      /eleven secret mode=tap model=eleven_realtime_v1_max langs=hu>en voice=brian hint=hu turn=manual in=audio\/pcm@24000/.test(eLog),
+      'Eleven: a one-time key for Realtime Max, Hungarian → English, male voice (brian), manual turns (only Done ends the turn), told never to answer',
+      /eleven secret mode=tap noanswer=true model=eleven_realtime_v1_max langs=hu>en voice=brian hint=hu turn=manual in=audio\/pcm@24000/.test(eLog),
       eLog.match(/eleven secret.*/)?.[0],
     );
     check('Eleven: the browser connects with the key as a WebSocket subprotocol', /eleven ws path=\/v1\/convai\/realtime protocol=realtime secret=ok/.test(eLog));
@@ -561,7 +562,7 @@ try {
       await S.screenshot({ path: path.join(OUT, '18-eleven-auto-running.png') });
       const [t1, t2] = autoDone(sa);
       const aLog = log.slice(aStart).join('\n');
-      check('Eleven Auto: one session for both people (English ⇄ Turkish), female voice, hands-free (the model answers by itself)', /eleven secret mode=auto .*langs=en>tr voice=sarah hint=en turn=semantic_vad\/medium\/create=true/.test(aLog), aLog.match(/eleven secret.*/)?.[0]);
+      check('Eleven Auto: one session for both people (English ⇄ Turkish), female voice, hands-free (the model answers by itself)', /eleven secret mode=auto noanswer=true .*langs=en>tr voice=sarah hint=en turn=semantic_vad\/medium\/create=true/.test(aLog), aLog.match(/eleven secret.*/)?.[0]);
       check('Eleven Auto: nobody taps — the first person (English) is translated into Turkish', t1.side === 'me' && t1.srcLang === 'en' && t1.tgtLang === 'tr' && t1.source === 'Hello, where is the station?' && t1.translation === 'Merhaba, istasyon nerede?' && t1.hasAudio, JSON.stringify({ side: t1.side, src: t1.source, tr: t1.translation }));
       check('Eleven Auto: the reply in Turkish is recognised as the other person and translated into English', t2.side === 'other' && t2.srcLang === 'tr' && t2.tgtLang === 'en' && t2.translation === 'Hello, where is the station?' && t2.hasAudio, JSON.stringify({ side: t2.side, src: t2.source, tr: t2.translation }));
       check('Eleven Auto: the wait after the speaker stops is measured', typeof t1.metrics?.afterStopMs === 'number', JSON.stringify(t1.metrics));

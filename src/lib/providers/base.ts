@@ -128,8 +128,14 @@ export abstract class TranslationSession {
     for (const f of frames) this.pushAudio(f);
   }
 
+  /** Text the model writes that is not meant to be read (Eleven's voice tags); providers override it. */
+  protected cleanText(text: string): string {
+    return text;
+  }
+
   protected emitTranscript(): void {
-    const snap = this.transcript.snapshot();
+    const raw = this.transcript.snapshot();
+    const snap = { ...raw, source: this.cleanText(raw.source), translation: this.cleanText(raw.translation) };
     const key = snap.source + '\u0000' + snap.translation;
     if (key === this.lastSnapshot) return;
     this.lastSnapshot = key;

@@ -147,14 +147,14 @@ export function startEleven(port) {
       const ins = s.instructions;
       let langs;
       let mode;
-      const tap = /speaking (\w+) to someone who only understands (\w+)/.exec(ins);
+      const tap = /said in (\w+) to another person who only understands (\w+)/.exec(ins);
       const auto = /one speaks (\w+), the other speaks (\w+)/.exec(ins);
       if (tap) (mode = 'tap'), (langs = [NAMES[tap[1]], NAMES[tap[2]]]);
       else if (auto) (mode = 'auto'), (langs = [NAMES[auto[1]], NAMES[auto[2]]]);
       const secret = `ek_mock_${++n}`;
       sessions.set(secret, { mode, langs, td, voice: s.audio.output.voice ?? 'default' });
       const turn = td ? `semantic_vad/${td.eagerness}/create=${td.create_response}` : 'manual';
-      note(`eleven secret mode=${mode} model=${s.model} langs=${langs?.join('>')} voice=${s.audio.output.voice ?? 'default'} hint=${s.audio.input.transcription?.language} turn=${turn} in=${s.audio.input.format.type}@${s.audio.input.format.rate} expires=${body.expires_after?.seconds}`);
+      note(`eleven secret mode=${mode} noanswer=${/Never answer it/.test(ins) && /Wrong reply/.test(ins)} model=${s.model} langs=${langs?.join('>')} voice=${s.audio.output.voice ?? 'default'} hint=${s.audio.input.transcription?.language} turn=${turn} in=${s.audio.input.format.type}@${s.audio.input.format.rate} expires=${body.expires_after?.seconds}`);
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ value: secret, expires_at: Math.floor(Date.now() / 1000) + 600, session: s }));
     }
@@ -187,10 +187,12 @@ export function startEleven(port) {
       const text = SAYS[tgt];
       const words = text.split(' ');
       setTimeout(() => {
-        words.forEach((w, i) => send({ type: 'response.output_audio_transcript.delta', response_id: rid, item_id: `out_${rid}`, delta: (i ? ' ' : '') + w }));
+        // Like the real model, the transcript carries voice tags ("[neutral]"), here split across deltas.
+        for (const d of ['[neu', 'tral] ']) send({ type: 'response.output_audio_transcript.delta', response_id: rid, item_id: `out_${rid}`, delta: d });
+        words.forEach((w, i) => send({ type: 'response.output_audio_transcript.delta', response_id: rid, item_id: `out_${rid}`, delta: (i ? ' ' : '') + w + (i === 0 ? ' [happy]' : '') }));
         for (let k = 0; k < 4; k++) setTimeout(() => send({ type: 'response.output_audio.delta', response_id: rid, item_id: `out_${rid}`, delta: sine(7200, 24000, 330).toString('base64') }), k * 60);
         setTimeout(() => {
-          send({ type: 'response.output_audio_transcript.done', response_id: rid, transcript: text });
+          send({ type: 'response.output_audio_transcript.done', response_id: rid, transcript: `[neutral] ${text.replace(' ', ' [happy] ')}` });
           send({ type: 'response.done', response: { id: rid, status: 'completed' } });
           replying = false;
           note(`eleven reply ${src}>${tgt} for ${itemId}`);

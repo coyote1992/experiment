@@ -69,6 +69,20 @@ async function connect(api: ApiClient, body: Record<string, unknown>, onEvent: (
   return ws;
 }
 
+/**
+ * Eleven's voice (v4) takes expressive tags in the text it speaks, such as "[happy]" or "[laughs]",
+ * and the model writes them into its transcript. They are not words, so the captions leave them out
+ * (also a tag still being written at the end of a streaming transcript).
+ */
+export function stripTags(text: string): string {
+  return text
+    .replace(/\[[^[\]\n]{0,40}\]/g, ' ')
+    .replace(/\[[^[\]\n]{0,40}$/, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ ([,.!?;:…])/g, '$1')
+    .trim();
+}
+
 function sendPcm(ws: WebSocket | null, pcm16k: Int16Array): void {
   if (ws?.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: int16ToBase64(resampleInt16(pcm16k, 16000, IN_RATE)) }));
@@ -156,6 +170,10 @@ export class ElevenSession extends TranslationSession {
 
   protected pushAudio(pcm: Int16Array): void {
     sendPcm(this.ws, pcm);
+  }
+
+  protected cleanText(text: string): string {
+    return stripTags(text);
   }
 
   async finish(): Promise<void> {
@@ -277,20 +295,20 @@ export class ElevenAuto {
       const id = e.response_id ?? this.reply;
       const text = (this.texts.get(id) ?? '') + e.delta;
       this.texts.set(id, text);
-      ev.onTranslation(id, text, false);
+      ev.onTranslation(id, stripTags(text), false);
     } else if (TEXT_DONE.has(type)) {
       const id = e.response_id ?? this.reply;
       if (typeof e.transcript === 'string') {
         this.texts.set(id, e.transcript);
-        ev.onTranslation(id, e.transcript, true);
+        ev.onTranslation(id, stripTags(e.transcript), true);
       }
     } else if (type === HEARD_DELTA) {
       if (!e.delta || !e.item_id) return;
       const text = (this.heard.get(e.item_id) ?? '') + e.delta;
       this.heard.set(e.item_id, text);
-      ev.onHeard(e.item_id, text, false);
+      ev.onHeard(e.item_id, stripTags(text), false);
     } else if (type === HEARD_DONE) {
-      if (e.item_id && typeof e.transcript === 'string') ev.onHeard(e.item_id, e.transcript, true);
+      if (e.item_id && typeof e.transcript === 'string') ev.onHeard(e.item_id, stripTags(e.transcript), true);
     } else if (type === 'input_audio_buffer.speech_started') {
       ev.onState('hearing');
     } else if (type === 'input_audio_buffer.speech_stopped') {

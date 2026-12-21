@@ -149,7 +149,10 @@ interface ActiveTurn {
 }
 
 const SETTINGS_KEY = 'tolmacs.settings';
-const PROVIDER_KEY = 'tolmacs.provider';
+// The chosen model. Stored under a new name when DeepL became the default, so every phone starts on it once.
+const PROVIDER_KEY = 'tolmacs.model';
+/** The model a phone starts with (when its key is there; otherwise the first model that has one). */
+const DEFAULT_MODEL: ModelId = 'deepl';
 const DELAY_KEY = 'tolmacs.delays';
 const DEVICE_KEY = 'tolmacs.device';
 const AUDIO_SLICE = 4800; // 200 ms at 24 kHz per data-channel message
@@ -200,17 +203,17 @@ export class Conversation {
   private autoCtl: AutoCtl | null = null;
   private autoRestart?: ReturnType<typeof setTimeout>;
   /** The model to go back to when test mode is turned off. */
-  private modelBeforeTest: ModelId = 'gemini';
+  private modelBeforeTest: ModelId = DEFAULT_MODEL;
   readonly deviceId = deviceId();
 
   constructor(room: string) {
-    const savedProvider = loadJSON<{ id: string; ts: number }>(PROVIDER_KEY, { id: 'gemini', ts: 0 });
+    const savedProvider = loadJSON<{ id: string; ts: number }>(PROVIDER_KEY, { id: DEFAULT_MODEL, ts: 0 });
     const savedDelays = loadJSON<{ delays: unknown; ts: number }>(DELAY_KEY, { delays: null, ts: 0 });
     const saved = loadJSON<Partial<Settings>>(SETTINGS_KEY, {});
     const { eagerness, voice, hint } = { ...DEFAULT_AUTO, ...saved.auto };
     const settings: Settings = { ...defaultSettings(), ...saved, auto: { eagerness, voice, hint } };
-    // Earlier versions also offered Qwen and Palabra: anything unknown is Gemini now. Eleven Auto is one-phone only.
-    let provider: ProviderId = isProvider(savedProvider.id) ? savedProvider.id : 'gemini';
+    // Anything unknown starts on the default model. Eleven Auto is one-phone only.
+    let provider: ProviderId = isProvider(savedProvider.id) ? savedProvider.id : DEFAULT_MODEL;
     if (provider === 'eleven-auto' && settings.mode === 'two') provider = 'eleven';
     this.store = new Store<State>({
       phase: 'lobby',
@@ -257,12 +260,18 @@ export class Conversation {
       this.store.set({ config, configError: null });
       // A remembered model whose key has since gone (or never came) falls back to one that works.
       if (!this.isUsable(this.state.provider)) {
-        const fallback = PROVIDERS.find((p) => keysOf(p.id).every((k) => config.providers[k]) && (!p.solo || this.solo));
-        if (fallback) this.store.set({ provider: fallback.id });
+        const fallback = this.firstUsable();
+        if (fallback) this.store.set({ provider: fallback });
       }
     } catch (err) {
       this.store.set({ configError: (err as Error).message });
     }
+  }
+
+  /** The default model if its keys are there, otherwise the first one in the switch that has them. */
+  private firstUsable(): ModelId | undefined {
+    if (this.isUsable(DEFAULT_MODEL)) return DEFAULT_MODEL;
+    return PROVIDERS.find((p) => this.isUsable(p.id) && (!p.solo || this.solo))?.id;
   }
 
   async submitAccessCode(code: string): Promise<boolean> {
@@ -420,7 +429,7 @@ export class Conversation {
 
   /** Test mode: your voice goes through untranslated (no AI, no credits). Off: back to the model used before. */
   setTestMode(on: boolean): void {
-    this.setProvider(on ? 'echo' : this.isUsable(this.modelBeforeTest) ? this.modelBeforeTest : 'gemini');
+    this.setProvider(on ? 'echo' : this.isUsable(this.modelBeforeTest) ? this.modelBeforeTest : (this.firstUsable() ?? DEFAULT_MODEL));
   }
 
   /** Gemini's delay (Live, 2 s or 4 s). */

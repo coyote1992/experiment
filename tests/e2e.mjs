@@ -125,6 +125,7 @@ try {
   check('A gets a room URL and the access code is removed from it', /\/r\/[a-z0-9]{6}$/.test(roomUrl), roomUrl);
   await waitFor(A, (s) => s.config?.access.ok, 5000, 'config');
   const sA0 = await state(A);
+  check('A new phone starts on DeepL', sA0.provider === 'deepl', sA0.provider);
   check('Server reports Gemini, Eleven and DeepL configured', sA0.config.providers.gemini && sA0.config.providers.eleven && sA0.config.providers.deepl && Object.keys(sA0.config.providers).join() === 'gemini,eleven,deepl', JSON.stringify(sA0.config.providers));
   check('The delay is a Gemini setting and starts at 2 s', sA0.delays.gemini === 2000 && Object.keys(sA0.delays).join() === 'gemini', JSON.stringify(sA0.delays));
   await pickLang(A, 'Magyar');
@@ -422,7 +423,7 @@ try {
   // ── A model with no API key is hidden, and a remembered choice of it (or of the old Qwen / Palabra) falls back to one that works
   {
     const ctx = await browser.newContext(phone);
-    await ctx.addInitScript(() => localStorage.setItem('tolmacs.provider', JSON.stringify({ id: 'eleven', ts: Date.now() })));
+    await ctx.addInitScript(() => localStorage.setItem('tolmacs.model', JSON.stringify({ id: 'eleven', ts: Date.now() })));
     await ctx.route('**/api/config', async (route) => {
       const res = await route.fetch();
       const cfg = await res.json();
@@ -440,7 +441,7 @@ try {
     await ctx.close();
     {
       const ctx3 = await browser.newContext(phone);
-      await ctx3.addInitScript(() => localStorage.setItem('tolmacs.provider', JSON.stringify({ id: 'deepl', ts: Date.now() })));
+      await ctx3.addInitScript(() => localStorage.setItem('tolmacs.model', JSON.stringify({ id: 'deepl', ts: Date.now() })));
       await ctx3.route('**/api/config', async (route) => {
         const res = await route.fetch();
         const cfg = await res.json();
@@ -457,13 +458,13 @@ try {
       check('Without DEEPL_API_KEY a remembered DeepL choice falls back, and the switch leaves DeepL out', provider === 'gemini' && models.join('|') === 'Gemini|Eleven', `${provider} / ${models.join(' | ')}`);
       await ctx3.close();
     }
-    for (const old of ['qwen', 'palabra']) {
+    for (const [key, old, what] of [['tolmacs.model', 'qwen', 'A remembered Qwen choice (no longer offered)'], ['tolmacs.model', 'palabra', 'A remembered Palabra choice (no longer offered)'], ['tolmacs.provider', 'gemini', 'A Gemini choice remembered before DeepL became the default']]) {
       const ctx2 = await browser.newContext(phone);
-      await ctx2.addInitScript((id) => localStorage.setItem('tolmacs.provider', JSON.stringify({ id, ts: Date.now() })), old);
+      await ctx2.addInitScript(([k, id]) => localStorage.setItem(k, JSON.stringify({ id, ts: Date.now() })), [key, old]);
       const E = await ctx2.newPage();
       await E.goto(`http://127.0.0.1:${PORT}/?code=letmein`);
       await E.waitForSelector('button.btn-xl');
-      check(`A remembered ${old} choice becomes Gemini`, (await E.evaluate(() => window.tolmacs.state.provider)) === 'gemini');
+      check(`${what} starts on DeepL now`, (await E.evaluate(() => window.tolmacs.state.provider)) === 'deepl');
       await ctx2.close();
     }
   }
@@ -495,7 +496,8 @@ try {
     check('Practice partner hears my translated words', /gemini npc .*line=2 heard="[^"]+"/.test(pLog), (pLog.match(/gemini npc .*line=2.*/) ?? [''])[0]);
     check('Practice partner speaks Turkish with a female voice (Kore)', /gemini tts .*voice=Kore format=audio\/l16@24000/.test(pLog));
     check('Practice partner uses the fast model with minimal thinking', /gemini npc model=gemini-helium thinking=minimal/.test(pLog));
-    check('Voices follow the speaker: the Turkish partner is female in English (Kore), I am male in Turkish (Charon)', /gemini token .*target=en voice=Kore/.test(pLog) && /gemini token .*target=tr voice=Charon/.test(pLog));
+    check('Practice runs through DeepL (the default): the partner is written down in Turkish and translated into English', /scribe ws .*lang=tr /.test(pLog) && /deepl src=TR tgt=EN-US /.test(pLog) && /deepl src=EN tgt=TR /.test(pLog));
+    check('Voices follow the speaker: the Turkish partner is female in English (Sarah), I am male in Turkish (Brian)', /tts voice=EXAVITQu4vr4xnSDxMaL .*lang=en /.test(pLog) && /tts voice=nPczCjzI2devNBz1zQrb .*lang=tr /.test(pLog));
     await sleep(600);
     await P.screenshot({ path: path.join(OUT, '11-practice.png') });
     await P.locator('button[aria-label="End practice"]').click();
@@ -525,6 +527,9 @@ try {
     });
     const s0 = await solo();
     check('One phone: no link to another phone is started', s0.room === null, `link=${s0.link}`);
+    check('One phone starts on DeepL', (await S.evaluate(() => window.tolmacs.state.provider)) === 'deepl');
+    // The first turns check Gemini's streaming (sound arrives while you talk and is held back).
+    await S.locator('.top .model-seg button', { hasText: 'Gemini' }).click();
     check('One phone: the English side speaks first, hint in English', s0.side === 'me' && /speak English/.test(s0.label), s0.label);
 
     // A turn on the shared phone: tap, speak, tap. Translated sound must wait until the mic is off.

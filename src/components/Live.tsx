@@ -214,20 +214,17 @@ export function TopControls({ conv, ui, solo, lead }: { conv: Conversation; ui: 
       />
     );
   }
-  const models = options.length > 1 ? <Segmented size="sm" className="model-seg" ariaLabel={T('Translation model')} value={s.provider} options={options} onChange={(v) => conv.setProvider(v)} /> : null;
-  // One phone offers up to four models: the switch gets the full width, and under it the language
-  // pair (`lead`) with the model's own setting beside it.
+  // One phone keeps its top bar to the language pair (`lead`), plus Eleven Auto's patience when that
+  // model is on; the model itself is picked in Settings.
   if (solo) {
     return (
-      <div className="top-controls solo">
-        {models}
-        <div className="top-row">
-          {lead}
-          {second}
-        </div>
+      <div className="top-row">
+        {lead}
+        {second}
       </div>
     );
   }
+  const models = options.length > 1 ? <Segmented size="sm" className="model-seg" ariaLabel={T('Translation model')} value={s.provider} options={options} onChange={(v) => conv.setProvider(v)} /> : null;
   return (
     <div className="top-controls">
       {models}
@@ -261,7 +258,7 @@ export function providerOptionsFor(conv: Conversation, current: ProviderId, T: (
  * (scroll up for the history). `two`: my words and my partner's translated words; `solo`: one
  * shared phone, every turn shown as its translation.
  */
-export function Captions(props: { conv: Conversation; ui: Ui; turns: Turn[]; perspective: 'two' | 'solo'; children: ReactNode }) {
+export function Captions(props: { conv: Conversation; ui: Ui; turns: Turn[]; perspective: 'two' | 'solo'; children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = props.turns[props.turns.length - 1];
   const key = last ? `${last.id}:${last.source.length}:${last.translation.length}:${last.status}` : '';

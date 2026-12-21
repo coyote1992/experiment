@@ -4,9 +4,9 @@ Two people open the same link on two phones and put on headphones. When one of y
 
 The start page asks for nothing but the essentials: one phone or two, your language, and Start. There are no names: the other person is shown by their language (for example "Turkish · Connected"). To invite someone, tap the pill at the top: they scan the QR code (or you share the link), pick their language and tap Start.
 
-The screen is dark, like live subtitles: the newest sentence is large at the bottom and earlier ones fade upward (scroll up for the history). Your own words are amber and the other person's are teal, and a soft glow in the speaker's colour follows the voice level. A floating bar at the bottom holds the big Talk button, the language button (for example `EN/TR`) and Settings. The pill at the top shows who you are talking with and their language, or opens the invite while you are alone. Next to it is the model switch, and below that the delay switch for Gemini (see below). On one phone the model switch runs across the top, with the language pair and (for Eleven Auto) the patience switch below it.
+The screen is dark, like live subtitles: the newest sentence is large at the bottom and earlier ones fade upward (scroll up for the history). Your own words are amber and the other person's are teal, and a soft glow in the speaker's colour follows the voice level. A floating bar at the bottom holds the big Talk button, the language button (for example `EN/TR`) and Settings. The pill at the top shows who you are talking with and their language, or opens the invite while you are alone. Next to it is the model switch, and below that the delay switch for Gemini (see below). On one phone the screen is kept bare: the top shows only the language pair (plus the patience switch with Eleven Auto), the middle is empty until someone talks, and the model is picked in Settings.
 
-**Model** (the switch at the top, `Gemini · Eleven · DeepL`, on one phone `Gemini · Eleven · Eleven Auto · DeepL`; also Settings → Translation): on two phones, changing it on one phone changes it on both, and the other phone shows a note. That way you can try the same conversation with each. A phone starts on **DeepL** (or, without its keys, on the first model that has them) and then remembers your choice. Each uses the most advanced model available:
+**Model** (on two phones the switch at the top, `Gemini · Eleven · DeepL`; on one phone Settings → Translation, `Gemini · Eleven · Eleven Auto · DeepL`): on two phones, changing it on one phone changes it on both, and the other phone shows a note. That way you can try the same conversation with each. A phone starts on **DeepL** (or, without its keys, on the first model that has them) and then remembers your choice. Each uses the most advanced model available:
 
 | Switch | Model | How it works |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ The screen is dark, like live subtitles: the newest sentence is large at the bot
 
 All of them handle English, Turkish, Hungarian and Italian in every direction. The label under each sentence shows which one translated it. A model whose API key is missing is hidden from the switch at the top and greyed out in Settings.
 
-**Eleven Auto settings** (the switch under the model on one phone, and Settings → Eleven Auto). A change reconnects at once:
+**Eleven Auto settings** (the switch at the top while Eleven Auto is on, and Settings → Eleven Auto). A change reconnects at once:
 - **Patience**: **Eager · Normal · Patient** (default Normal). The model judges from what was said whether the person has finished; Eager translates at the first chance, Patient lets you pause and think. This is Eleven Realtime's only turn setting (its semantic turn detection); it has no fixed-pause option.
 - **Voice**: Female or Male. One voice speaks both directions in this mode.
 - **Speech recognition tuned to**: either language. The model is told both languages, but its speech recognition takes one hint.
@@ -64,7 +64,7 @@ While you are alone, the screen offers **Or practise first**: pick Café, Taxi, 
 
 With Gemini, Eleven and DeepL a session opens only for your turn, so you pay only for the seconds you speak; Eleven Auto keeps one session open while it listens. Under each sentence you see the model and its timing: for Gemini the time to first sound (before the delay you chose) and the tail after you stopped, for Eleven and DeepL the time from the end of the turn to the first translated sound.
 
-**Test mode** (Settings → Connection) sends your voice untranslated, to check headphones and the link without using credits. While it is on, the model switch at the top gets one more option, **Test**; tap another model there to leave it.
+**Test mode** (Settings → Connection) sends your voice untranslated, to check headphones and the link without using credits. While it is on, the model switch (at the top, or on one phone in Settings) gets one more option, **Test**; tap another model there to leave it.
 
 ## Setup
 

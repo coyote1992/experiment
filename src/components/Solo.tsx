@@ -2,17 +2,12 @@ import { useState } from 'react';
 import type { Conversation, SoloSide } from '../lib/conversation';
 import { useStore } from '../lib/store';
 import { pairSupport } from '../lib/languages';
-import { langName, langTitle, t, uiFor, type Ui } from '../lib/i18n';
+import { langName, langTitle, t, uiFor } from '../lib/i18n';
 import { Icon } from './ui';
 import { Captions, Dock, Toast, TopControls, useVoiceLevel } from './Live';
 import { LanguagesSheet, SettingsSheet } from './Sheets';
 
 const SIDES: SoloSide[] = ['me', 'other'];
-
-const intro = (ui: Ui) =>
-  t(ui, 'Put the phone between you. Tap Talk, speak, then tap again: the phone says it out loud in the other language and writes it here. Then it is the other person’s turn.');
-const autoIntro = (ui: Ui) =>
-  t(ui, 'Put the phone between you and tap Start. Then just talk, one at a time: when one of you finishes, the phone says it in the other language. Nobody needs to tap.');
 
 /**
  * One phone shared by two people: captions, a switch for who speaks, and one Talk button. With
@@ -42,7 +37,6 @@ export function Solo({ conv }: { conv: Conversation }) {
     else status = T('Listening — just talk');
   }
   const turns = s.turns.filter((x) => x.side);
-  const intros = [...new Set([uiFor(langs.me.id), uiFor(langs.other.id)])];
   const levelRef = useVoiceLevel(conv);
 
   return (
@@ -63,19 +57,7 @@ export function Solo({ conv }: { conv: Conversation }) {
         />
       </header>
 
-      <Captions conv={conv} ui={ui} turns={turns} perspective="solo">
-        <div className="solo-intro">
-          <p className="pair-big" aria-hidden>
-            <span className="me">{langs.me.native}</span>
-            <span className="other">{langs.other.native}</span>
-          </p>
-          {intros.map((u) => (
-            <p key={u} className="stage-hint sm" lang={u}>
-              {(auto ? autoIntro : intro)(u)}
-            </p>
-          ))}
-        </div>
-      </Captions>
+      <Captions conv={conv} ui={ui} turns={turns} perspective="solo" />
 
       <Dock
         conv={conv}

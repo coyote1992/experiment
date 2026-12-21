@@ -528,8 +528,21 @@ try {
     const s0 = await solo();
     check('One phone: no link to another phone is started', s0.room === null, `link=${s0.link}`);
     check('One phone starts on DeepL', (await S.evaluate(() => window.tolmacs.state.provider)) === 'deepl');
+    {
+      const topText = await S.locator('.top').innerText();
+      const middle = (await S.locator('.stage').innerText()).trim();
+      check('One phone: the top bar holds only the language pair (the model is picked in Settings), and the middle is empty', (await S.locator('.top .model-seg').count()) === 0 && (await S.locator('.top .pair-btn').count()) === 1 && middle === '', `top="${topText.replace(/\n/g, ' ')}" middle="${middle.slice(0, 80)}"`);
+      await S.screenshot({ path: path.join(OUT, '12b-one-phone-empty.png') });
+    }
+    // One phone: the model is picked in Settings → Translation.
+    async function soloModel(name) {
+      await S.locator('button[aria-label="Settings"]').click();
+      await S.locator('.sheet [aria-label="Translation model"] button', { hasText: name }).click();
+      await S.keyboard.press('Escape');
+      await S.waitForSelector('.sheet', { state: 'detached' });
+    }
     // The first turns check Gemini's streaming (sound arrives while you talk and is held back).
-    await S.locator('.top .model-seg button', { hasText: 'Gemini' }).click();
+    await soloModel('Gemini');
     check('One phone: the English side speaks first, hint in English', s0.side === 'me' && /speak English/.test(s0.label), s0.label);
 
     // A turn on the shared phone: tap, speak, tap. Translated sound must wait until the mic is off.
@@ -566,7 +579,7 @@ try {
       return { ...r, audioWhileTalking, playedWhileTalking, playedAfter };
     }
 
-    check('One phone: the model switch but no delay switch (the translation plays when the speaker taps Done)', (await S.locator('.delay-seg').count()) === 0 && (await S.locator('.top .model-seg').count()) === 1);
+    check('One phone: no delay switch (the translation plays when the speaker taps Done)', (await S.locator('.delay-seg').count()) === 0);
     const logStart = log.length;
     const r1 = await soloTurn(3200);
     check('One phone: English → Turkish, translated and written in the chat', r1.turn.status === 'done' && r1.turn.side === 'me' && r1.turn.srcLang === 'en' && r1.turn.tgtLang === 'tr' && Boolean(r1.turn.translation) && r1.turn.hasAudio, `"${r1.turn.translation}" src "${r1.turn.source}"`);
@@ -580,14 +593,17 @@ try {
     const sLog = log.slice(logStart).join('\n');
     check('One phone: the English speaker sounds male in Turkish (Charon), the Turkish speaker female in English (Kore)', /gemini token .*target=tr voice=Charon/.test(sLog) && /gemini token .*target=en voice=Kore/.test(sLog));
 
-    const soloModels = await S.locator('.top .model-seg button').allInnerTexts();
-    check('One phone: the model switch offers Gemini · Eleven · Eleven Auto · DeepL', soloModels.join('|') === 'Gemini|Eleven|Eleven Auto|DeepL', soloModels.join(' | '));
     {
-      const seg = await S.locator('.top .model-seg').boundingBox();
-      const pair = await S.locator('.top .pair-btn').boundingBox();
-      check('One phone: the four models fit across the screen, the language pair below them', seg.x >= 0 && seg.x + seg.width <= 390 && pair.y >= seg.y + seg.height, `switch ${Math.round(seg.x)}–${Math.round(seg.x + seg.width)} px, pair at y=${Math.round(pair.y)}`);
+      await S.locator('button[aria-label="Settings"]').click();
+      const seg = S.locator('.sheet [aria-label="Translation model"]');
+      const soloModels = await seg.locator('button').allInnerTexts();
+      const box = await seg.boundingBox();
+      const heads = (await S.locator('.sheet h3').allInnerTexts()).map((h) => h.toLowerCase());
+      check('One phone: Settings offers Gemini · Eleven · Eleven Auto · DeepL, on one line, right after the languages', soloModels.join('|') === 'Gemini|Eleven|Eleven Auto|DeepL' && box.height < 50 && box.x + box.width <= 390 && heads.indexOf('translation') === heads.indexOf('languages') + 1, `${soloModels.join(' | ')} h=${Math.round(box.height)} / ${heads.join(', ')}`);
+      await S.screenshot({ path: path.join(OUT, '15b-one-phone-settings-model.png') });
+      await S.keyboard.press('Escape');
     }
-    await S.locator('.top .model-seg button', { hasText: /^Eleven$/ }).click();
+    await soloModel(/^Eleven$/);
     const pStart = log.length;
     const r3 = await soloTurn(3200);
     check(
@@ -598,7 +614,7 @@ try {
     await sleep(400);
     await S.screenshot({ path: path.join(OUT, '13b-one-phone-eleven.png') });
 
-    await S.locator('.top .model-seg button', { hasText: 'DeepL' }).click();
+    await soloModel('DeepL');
     const dsStart = log.length;
     const r5 = await soloTurn(3200);
     const dsLog = log.slice(dsStart).join('\n');
@@ -613,10 +629,10 @@ try {
     // ── Eleven Auto: tap Start once, then just talk; the model decides when each person has finished
     {
       await S.locator('.who-btn.me').click();
-      await S.locator('.top .model-seg button', { hasText: 'Eleven Auto' }).click();
+      await soloModel('Eleven Auto');
       await S.waitForSelector('.top .turn-seg');
       const patience = await S.locator('.top .turn-seg button').allInnerTexts();
-      check('Eleven Auto: under the model switch, its patience (Eager · Normal · Patient), Normal picked', patience.join('|') === 'Eager|Normal|Patient' && (await S.locator('.top .turn-seg button[aria-checked="true"]').innerText()) === 'Normal', patience.join(' | '));
+      check('Eleven Auto: at the top, its patience (Eager · Normal · Patient), Normal picked', patience.join('|') === 'Eager|Normal|Patient' && (await S.locator('.top .turn-seg button[aria-checked="true"]').innerText()) === 'Normal', patience.join(' | '));
       const idle = await S.locator('.mic-label').innerText();
       check('Eleven Auto: the button says Start, then just talk', /Tap Start, then just talk/.test(idle), idle);
       await S.screenshot({ path: path.join(OUT, '17-eleven-auto-idle.png') });
@@ -673,7 +689,7 @@ try {
       const so = await waitFor(S, (s) => s.auto === 'off' && s.mic === 'idle', 5000, 'Eleven Auto stopped');
       await sleep(300);
       check('Eleven Auto: Stop ends the session (the button says Start again)', so.auto === 'off' && log.filter((l) => /eleven ws closed/.test(l)).length > closedBefore && /Tap Start/.test(await S.locator('.mic-label').innerText()));
-      await S.locator('.top .model-seg button', { hasText: 'Gemini' }).click();
+      await soloModel('Gemini');
       check('Back on Gemini the person picker works again', !(await S.locator('.who-btn.me').isDisabled()));
     }
 

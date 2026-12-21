@@ -245,11 +245,6 @@ const S: Record<string, [string, string, string]> = {
   // One phone
   'Who is speaking?': ['Kim konuşuyor?', 'Ki beszél?', 'Chi parla?'],
   'Tap Talk and speak {lang}': ['Konuş’a dokun ve {lang} konuş', 'Koppints a Beszélj gombra, és beszélj {lang} nyelven', 'Tocca Parla e parla in {lang}'],
-  'Put the phone between you. Tap Talk, speak, then tap again: the phone says it out loud in the other language and writes it here. Then it is the other person’s turn.': [
-    'Telefonu aranıza koyun. Konuş’a dokunun, konuşun, sonra tekrar dokunun: telefon bunu diğer dilde sesli söyler ve buraya yazar. Sonra sıra karşınızdakine geçer.',
-    'Tegyétek a telefont kettőtök közé. Koppints a Beszélj gombra, beszélj, majd koppints újra: a telefon hangosan kimondja a másik nyelven, és ide is leírja. Utána a másik fél jön.',
-    'Mettete il telefono tra di voi. Tocca Parla, parla, poi tocca di nuovo: il telefono lo dice ad alta voce nell’altra lingua e lo scrive qui. Poi tocca all’altra persona.',
-  ],
   // Eleven (Realtime Max) and Eleven Auto
   'Changes apply at once (it reconnects). It stops by itself after 3 minutes without speech.': ['Değişiklikler hemen geçerli olur (yeniden bağlanır). 3 dakika kimse konuşmazsa kendiliğinden durur.', 'A változások azonnal érvénybe lépnek (újracsatlakozik). Ha 3 percig senki sem beszél, magától leáll.', 'Le modifiche valgono subito (si riconnette). Si ferma da solo dopo 3 minuti senza parlato.'],
   'Eleven Auto': ['Eleven Auto', 'Eleven Auto', 'Eleven Auto'],
@@ -265,7 +260,6 @@ const S: Record<string, [string, string, string]> = {
   'One voice speaks both directions in this mode.': ['Bu modda iki yönü de tek bir ses konuşur.', 'Ebben a módban egy hang beszél mindkét irányban.', 'In questa modalità una sola voce parla in entrambe le direzioni.'],
   'Patience': ['Sabır', 'Türelem', 'Pazienza'],
   'The model judges from what was said whether the person has finished.': ['Model, söylenenden kişinin sözünü bitirip bitirmediğini anlar.', 'A modell abból ítéli meg, amit mondtak, hogy befejezte-e az illető.', 'Il modello capisce da ciò che è stato detto se la persona ha finito.'],
-  'Put the phone between you and tap Start. Then just talk, one at a time: when one of you finishes, the phone says it in the other language. Nobody needs to tap.': ['Telefonu aranıza koyun ve Başlat’a dokunun. Sonra sırayla konuşun: biriniz bitirince telefon bunu diğer dilde söyler. Kimsenin dokunmasına gerek yok.', 'Tegyétek a telefont közétek, és koppintsatok az Indításra. Utána csak beszéljetek felváltva: amikor valaki befejezi, a telefon kimondja a másik nyelven. Senkinek sem kell koppintania.', 'Mettete il telefono tra voi e toccate Avvia. Poi parlate a turno: quando uno di voi finisce, il telefono lo dice nell’altra lingua. Nessuno deve toccare nulla.'],
   'Speaking the translation…': ['Çeviri söyleniyor…', 'Mondja a fordítást…', 'Sta dicendo la traduzione…'],
   'Speech recognition tuned to': ['Konuşma tanımanın ayarlı olduğu dil', 'A beszédfelismerés erre a nyelvre hangolva', 'Riconoscimento vocale tarato su'],
   'Tap Start, then just talk': ['Başlat’a dokunun, sonra konuşun', 'Koppints az Indításra, aztán csak beszéljetek', 'Tocca Avvia, poi parlate'],

@@ -147,34 +147,6 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
       </section>
 
       <section className="group">
-        <h3>{T('Talking')}</h3>
-        <small className="field-note">
-          {T(solo ? 'Tap Talk, speak, tap again. Or hold it while you talk.' : 'Tap Talk, speak, tap again. Or hold it while you talk. Translation streams while you speak.')}
-        </small>
-        {solo ? null : <Toggle checked={s.settings.monitor} onChange={(monitor) => set({ monitor })} label={T('Hear my own translation too')} hint={T('Normally only your partner hears it.')} />}
-      </section>
-
-      <section className="group">
-        <h3>{T('Voices')}</h3>
-        {voiceLangs.map((l) => (
-          <div className="field" key={l.id}>
-            <label>{T("{lang} speaker's voice", { lang: langName(l, ui) })}</label>
-            <Segmented
-              size="sm"
-              value={conv.voiceFor(l.id)}
-              onChange={(v: VoiceChoice) => conv.setVoice(l.id, v)}
-              options={[
-                { value: 'female', label: T('Female') },
-                { value: 'male', label: T('Male') },
-                { value: 'speaker', label: T('Like the speaker') },
-              ]}
-            />
-          </div>
-        ))}
-        <small className="field-note">{T('How each person sounds in the other language, with every model and on both phones. "Like the speaker": Gemini copies the real voice; Eleven, which can\'t, uses its default voice.')}</small>
-      </section>
-
-      <section className="group">
         <h3>{T('Translation')}</h3>
         <div className="field">
           <label>{T('Translation model')}</label>
@@ -231,6 +203,35 @@ export function SettingsSheet(props: { conv: Conversation; ui: Ui; open: boolean
       </section>
 
       {solo && conv.isUsable('eleven-auto') ? <AutoSettingsGroup conv={conv} ui={ui} /> : null}
+
+      <section className="group">
+        <h3>{T('Talking')}</h3>
+        <small className="field-note">
+          {T(solo ? 'Tap Talk, speak, tap again. Or hold it while you talk.' : 'Tap Talk, speak, tap again. Or hold it while you talk. Translation streams while you speak.')}
+        </small>
+        {solo ? null : <Toggle checked={s.settings.monitor} onChange={(monitor) => set({ monitor })} label={T('Hear my own translation too')} hint={T('Normally only your partner hears it.')} />}
+      </section>
+
+      <section className="group">
+        <h3>{T('Voices')}</h3>
+        {voiceLangs.map((l) => (
+          <div className="field" key={l.id}>
+            <label>{T("{lang} speaker's voice", { lang: langName(l, ui) })}</label>
+            <Segmented
+              size="sm"
+              value={conv.voiceFor(l.id)}
+              onChange={(v: VoiceChoice) => conv.setVoice(l.id, v)}
+              options={[
+                { value: 'female', label: T('Female') },
+                { value: 'male', label: T('Male') },
+                { value: 'speaker', label: T('Like the speaker') },
+              ]}
+            />
+          </div>
+        ))}
+        <small className="field-note">{T('How each person sounds in the other language, with every model and on both phones. "Like the speaker": Gemini copies the real voice; Eleven, which can\'t, uses its default voice.')}</small>
+      </section>
+
 
       <section className="group">
         <h3>{T('Connection')}</h3>

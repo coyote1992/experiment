@@ -1,5 +1,6 @@
 // GET /api/usage — how much of the ElevenLabs and DeepL allowances has been used, read from each
-// account (nothing is counted by the app itself). Behind the access code; returns no keys.
+// account (nothing is counted by the app itself). ?detail adds a breakdown by model, ?voices the
+// account's own voices with their IDs. Behind the access code; returns no keys.
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -67,6 +68,21 @@ async function eleven(detail: boolean): Promise<Part> {
   }
 }
 
+/** The account's own voices (cloned, designed or added from the library), not ElevenLabs' built-in ones. */
+async function elevenVoices(): Promise<unknown> {
+  const apiKey = process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) return null;
+  const base = process.env.ELEVEN_API_BASE || 'https://api.elevenlabs.io';
+  try {
+    const res = await fetch(`${base}/v1/voices`, { headers: { 'xi-api-key': apiKey } });
+    const data = (await res.json().catch(() => null)) as { voices?: { voice_id: string; name: string; category?: string }[]; detail?: unknown } | null;
+    if (!res.ok || !data?.voices) return { error: `HTTP ${res.status}${data?.detail ? `: ${JSON.stringify(data.detail).slice(0, 200)}` : ''}` };
+    return data.voices.filter((v) => v.category !== 'premade').map((v) => ({ name: v.name, id: v.voice_id, category: v.category }));
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
+
 async function deepl(): Promise<Part> {
   const key = process.env.DEEPL_API_KEY || process.env.DEEPLY_API_KEY; // see api/config.ts
   if (!key) return null;
@@ -93,7 +109,7 @@ async function deepl(): Promise<Part> {
 export async function GET(request: Request): Promise<Response> {
   const denied = accessDenied(request);
   if (denied) return denied;
-  const detail = new URL(request.url).searchParams.has('detail');
-  const [e, d] = await Promise.all([eleven(detail), deepl()]);
-  return json({ eleven: e, deepl: d });
+  const params = new URL(request.url).searchParams;
+  const [e, d, voices] = await Promise.all([eleven(params.has('detail')), deepl(), params.has('voices') ? elevenVoices() : undefined]);
+  return json({ eleven: e, deepl: d, voices });
 }

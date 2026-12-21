@@ -17,7 +17,18 @@ function accessDenied(request: Request): Response | null {
 
 type Part = Record<string, unknown> | { error: string } | null;
 
-async function eleven(): Promise<Part> {
+/** Credits per product or model over the last `days` days (ElevenLabs' usage stats). */
+async function elevenBreakdown(apiKey: string, base: string, by: string, days: number): Promise<unknown> {
+  const end = Date.now();
+  const start = end - days * 86_400_000;
+  const q = new URLSearchParams({ start_unix: String(start), end_unix: String(end), breakdown_type: by, aggregation_interval: 'cumulative', metric: 'credits' });
+  const res = await fetch(`${base}/v1/usage/character-stats?${q}`, { headers: { 'xi-api-key': apiKey } });
+  const data = (await res.json().catch(() => null)) as { usage?: Record<string, number[]>; detail?: unknown } | null;
+  if (!res.ok || !data?.usage) return { error: `HTTP ${res.status}${data?.detail ? `: ${JSON.stringify(data.detail).slice(0, 300)}` : ''}` };
+  return Object.fromEntries(Object.entries(data.usage).map(([k, v]) => [k, v.reduce((a, b) => a + b, 0)]));
+}
+
+async function eleven(detail: boolean): Promise<Part> {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) return null;
   const base = process.env.ELEVEN_API_BASE || 'https://api.elevenlabs.io';
@@ -28,7 +39,11 @@ async function eleven(): Promise<Part> {
     const used = Number(data.character_count);
     const limit = Number(data.character_limit);
     const reset = Number(data.next_character_count_reset_unix);
+    const breakdown = detail
+      ? Object.fromEntries(await Promise.all(['product_type', 'model'].map(async (by) => [by, await elevenBreakdown(apiKey, base, by, 7).catch((e) => ({ error: (e as Error).message }))])))
+      : undefined;
     return {
+      breakdown,
       plan: data.tier,
       used,
       limit,
@@ -66,6 +81,7 @@ async function deepl(): Promise<Part> {
 export async function GET(request: Request): Promise<Response> {
   const denied = accessDenied(request);
   if (denied) return denied;
-  const [e, d] = await Promise.all([eleven(), deepl()]);
+  const detail = new URL(request.url).searchParams.has('detail');
+  const [e, d] = await Promise.all([eleven(detail), deepl()]);
   return json({ eleven: e, deepl: d });
 }

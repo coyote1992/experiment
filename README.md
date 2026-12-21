@@ -79,7 +79,7 @@ With Gemini, Eleven and DeepL a session opens only for your turn, so you pay onl
 | `DEEPL_API_KEY` | <https://www.deepl.com/your-account/keys>. For the DeepL option, which also needs `ELEVENLABS_API_KEY` (speech recognition and voice). Free and Pro keys both work; the app finds the right DeepL server. |
 | `DEEPL_MODEL_TYPE` | Optional. `prefer_quality_optimized` (default, DeepL's best model where it has it), `quality_optimized` or `latency_optimized` (faster). |
 | `ELEVEN_STT_MODEL`, `ELEVEN_TTS_MODEL` | Optional. DeepL option's speech recognition (default `scribe_v3_live`; `scribe_v2_realtime` also works) and voice model (default `eleven_v4_turbo`). |
-| `ELEVEN_TTS_VOICE_FEMALE`, `ELEVEN_TTS_VOICE_MALE`, `ELEVEN_TTS_VOICE_DEFAULT` | Optional. Eleven voice IDs for the DeepL option (defaults: Sarah `EXAVITQu4vr4xnSDxMaL`, Brian `nPczCjzI2devNBz1zQrb`; "Like the speaker" uses the female one). |
+| `ELEVEN_TTS_VOICE_FEMALE`, `ELEVEN_TTS_VOICE_MALE`, `ELEVEN_TTS_VOICE_DEFAULT` | Optional. Eleven voice IDs for the DeepL option (defaults: Sarah `EXAVITQu4vr4xnSDxMaL`, Brian `nPczCjzI2devNBz1zQrb`; "Like the speaker" uses the female one). Any voice in the ElevenLabs account works, including your own cloned voices: `/api/usage?voices` lists the account's own voices with their IDs. |
 | `DEEPL_API_URL`, `ELEVEN_STT_WS_URL` | Optional. Point at another DeepL server or speech-recognition WebSocket (used by the tests). |
 | `ACCESS_CODE` | Optional. When set, visitors need this code. The invite link and QR code carry it automatically. |
 | `NPC_MODEL`, `NPC_TTS_MODEL` | Optional. Override the practice partner's text model (default `gemini-helium`) and speech model (default `gemini-3.8-flash-lite-tts`). |
@@ -114,6 +114,7 @@ The microphone needs HTTPS (or localhost). To test on a real phone, use the Verc
   - `config`
   - `gemini-token` creates an ephemeral Live API token.
   - `eleven-session` creates a short-lived Eleven Realtime client secret with the interpreter instructions, voice and turn detection.
+  - `usage` reports the ElevenLabs and DeepL allowances used and left (`?detail` adds credits per model, `?voices` the account's own voices).
   - `scribe-token` creates a single-use Eleven speech-recognition token.
   - `deepl-speak` translates a turn with DeepL and streams it back as Eleven v4 Turbo speech (one JSON line with the translation, then raw 24 kHz PCM).
   - `npc` writes and voices the AI practice partner's next line (Gemini Interactions API: text, then TTS as raw PCM).

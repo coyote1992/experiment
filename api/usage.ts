@@ -49,8 +49,13 @@ async function eleven(detail: boolean): Promise<Part> {
           ),
         )
       : undefined;
+    // What the plan allows besides credits (voice cloning and how many own voices fit).
+    const allows = Object.fromEntries(
+      ['can_use_instant_voice_cloning', 'can_use_professional_voice_cloning', 'voice_slots_used', 'voice_limit', 'professional_voice_slots_used', 'professional_voice_limit', 'can_extend_voice_limit', 'status', 'billing_period'].filter((k) => k in data).map((k) => [k, data[k]]),
+    );
     return {
       breakdown,
+      allows,
       plan: data.tier,
       used,
       limit,
